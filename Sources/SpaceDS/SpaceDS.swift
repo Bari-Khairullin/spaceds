@@ -39,6 +39,12 @@ private final class AppController: NSObject, NSApplicationDelegate, NSWindowDele
     private static let showDuration: TimeInterval = 0.18
     private static let hideDuration: TimeInterval = 0.14
     private static let slideDistance: CGFloat = 8
+    private static let modeKeys: [UInt16: PromptMode] = [
+        UInt16(kVK_ANSI_1): .style,
+        UInt16(kVK_ANSI_2): .translate,
+        UInt16(kVK_ANSI_3): .explain,
+        UInt16(kVK_ANSI_4): .search,
+    ]
 
     private var reduceMotion: Bool {
         NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
@@ -113,6 +119,11 @@ private final class AppController: NSObject, NSApplicationDelegate, NSWindowDele
                 return nil
             }
             guard !self.store.editingKey else { return event }
+            if flags == .command, !event.isARepeat, let mode = Self.modeKeys[event.keyCode] {
+                let selected = self.store.modes[self.store.draftID]
+                self.store.modes[self.store.draftID] = selected == mode ? nil : mode
+                return nil
+            }
             if flags == .option {
                 if event.keyCode == UInt16(kVK_LeftArrow) { self.store.move(-1); return nil }
                 if event.keyCode == UInt16(kVK_RightArrow) { self.store.move(1); return nil }
@@ -434,7 +445,6 @@ private struct ChatView: View {
     private var placeholder: String {
         switch currentMode {
         case .style: return "Text to rewrite"
-        case .summarize: return "Text to summarize"
         case .translate: return "Text to translate"
         case .explain: return "Text to explain"
         case .search: return "What would you like to find online?"
@@ -699,7 +709,7 @@ private struct ChatView: View {
     private var modePicker: some View {
         ScrollView(.horizontal, showsIndicators: false) {
             HStack(spacing: 6) {
-                ForEach(PromptMode.allCases, id: \.self) { mode in
+                ForEach(Array(PromptMode.allCases.enumerated()), id: \.element) { index, mode in
                     let selected = store.modes[store.draftID] == mode
                     Button {
                         store.modes[store.draftID] = selected ? nil : mode
@@ -714,6 +724,7 @@ private struct ChatView: View {
                             .background(selected ? blue.opacity(0.15) : Color.primary.opacity(0.045), in: Capsule())
                     }
                     .buttonStyle(.plain)
+                    .help("\(mode.rawValue) (⌘\(index + 1))")
                     .accessibilityAddTraits(selected ? .isSelected : [])
                 }
             }

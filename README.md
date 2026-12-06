@@ -31,8 +31,8 @@ switch. Open the panel, ask, and get back to what you were doing:
   about the files inside it; SpaceDS reads them only when the model needs them.
 - **Explain an image** — paste a screenshot or attach a picture and ask what it
   shows.
-- **Rewrite text on the spot** — choose Style, Summarize, Translate, or Explain
-  and transform the text in a single step.
+- **Rewrite text on the spot** — choose Style, Translate, or Explain and
+  transform the text in a single step.
 - **Check something current** — use Search to get an answer backed by live web
   results and cited sources.
 - **Turn an answer into something runnable** — save a generated Python or LaTeX
@@ -60,7 +60,8 @@ used, and dismissed without leaving the current app.
   display math, code blocks, tables, quotes, and clickable sources.
 - **Web search and page reading** — DeepSeek's server-side `deepseek_web_search`
   and `deepseek_read_url` tools supply current facts and cited sources.
-- **Prompt modes** — Style, Summarize, Translate, Explain, and Search.
+- **Prompt modes** — Style, Translate, Explain, and Search. Press `⌘1`–`⌘4` to
+  toggle a mode from the keyboard; press the same shortcut again to turn it off.
 - **Files and images** — attach files or paste images. SpaceDS can also read files
   from a linked folder when DeepSeek asks for them.
 - **Local history** — chats, drafts, and project folders are stored locally.
@@ -141,19 +142,20 @@ selected conversation.
 | `Esc` | Hide the panel |
 | `Return` / `⇧ Return` | Send / insert a line break |
 | `⌘ R` | Generate another answer for the last turn |
+| `⌘1`–`⌘4` | Toggle Style, Translate, Explain, or Search |
 
 The menu bar item contains the model picker, settings, the workspace folder, and
 commands for restarting or quitting the app.
 
 ## Modes
 
-Choose a mode above the composer and send text. Transform modes treat the input
-as quoted source material: they do not follow instructions embedded in it.
+Choose a mode above the composer or press `⌘1`–`⌘4`, then send text. Transform
+modes treat the input as quoted source material: they do not follow instructions
+embedded in it.
 
 | Mode | What it does |
 | --- | --- |
 | **Style** | Rewrites the source in clear, professional language while preserving its meaning, facts, intent, and language |
-| **Summarize** | Summarizes the source in its original language, including requests and questions as written material |
 | **Translate** | Translates Russian into English and other languages into Russian |
 | **Explain** | Explains the source in its original language: what it means, how it works, and why, without inventing unsupported details |
 | **Search** | Uses DeepSeek live search results as evidence and cites its sources |
