@@ -1,0 +1,15 @@
+name: Build macOS app
+on: [push, pull_request, workflow_dispatch]
+permissions:
+  contents: read
+jobs:
+  build:
+    runs-on: macos-26
+    steps:
+      - uses: actions/checkout@v4
+      - run: sh scripts/build.sh
+      - run: ditto -c -k --keepParent dist/SpaceDS.app dist/SpaceDS.zip
+      - uses: actions/upload-artifact@v4
+        with:
+          name: SpaceDS-macOS
+          path: dist/SpaceDS.zip

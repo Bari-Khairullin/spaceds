@@ -1,0 +1,203 @@
+<p align="center">
+  <img src="scripts/SpaceDS-icon.png" alt="SpaceDS icon" width="112">
+</p>
+
+<h1 align="center">SpaceDS</h1>
+
+<p align="center">
+  A compact, keyboard-first DeepSeek assistant for macOS.
+</p>
+
+<p align="center">
+  <a href="https://github.com/Bari-Khairullin/spaceds/actions/workflows/build.yml"><img src="https://github.com/Bari-Khairullin/spaceds/actions/workflows/build.yml/badge.svg" alt="Build"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue.svg" alt="License: MIT"></a>
+  <img src="https://img.shields.io/badge/macOS-26%2B-black" alt="macOS 26+">
+</p>
+
+<p align="center">
+  <img src="docs/screenshot.jpg" alt="SpaceDS chat panel" width="760">
+</p>
+
+## Overview
+
+SpaceDS puts a compact chat panel one keyboard shortcut away. It talks to the
+[DeepSeek Responses API](https://api-docs.deepseek.com/guides/responses_api/),
+streams answers into a native macOS panel, renders Markdown and LaTeX, and keeps
+your conversation history on your Mac.
+
+The app lives in the menu bar (no Dock icon) and is designed to be summoned,
+used, and dismissed without leaving the current app.
+
+## Features
+
+- **Global panel** — press `⌥ Space` to show or hide SpaceDS from any app. The
+  floating panel is up to 520 × 520 points and focuses the composer on open.
+- **Streaming answers** — responses appear as they are generated. The transcript
+  stays where you left it instead of following every new line.
+- **Model and reasoning control** — pick a model from `/models` and choose one of
+  the reasoning effort levels that model supports.
+- **Markdown and LaTeX** — rendered locally in `WKWebView` with KaTeX. Inline and
+  display math, code blocks, tables, quotes, and clickable sources.
+- **Web search and page reading** — DeepSeek's server-side `deepseek_web_search`
+  and `deepseek_read_url` tools supply current facts and cited sources.
+- **Prompt modes** — Style, Summarize, Translate, Explain, and Search.
+- **Files and images** — attach files or paste images. SpaceDS can also read files
+  from a linked folder when DeepSeek asks for them.
+- **Local history** — chats, drafts, and project folders are stored locally.
+- **Usage and cost** — token usage and an estimated model cost are shown under
+  each answer.
+- **Scripts** — save generated Python or LaTeX blocks and run them in a restricted
+  workspace. Python runs with the system interpreter; LaTeX requires XeLaTeX.
+- **OpenCode handoff** — open the current chat in
+  [OpenCode](https://opencode.ai/) as an imported session.
+- **Finder integration** — start a chat linked to the active Finder folder with
+  `⇧⌥ Space`.
+
+## Requirements
+
+- macOS 26 or later
+- Apple Command Line Tools (Swift 5.9 or later)
+- A [DeepSeek API key](https://platform.deepseek.com/api_keys)
+- Optional: LibreOffice for DOC, XLS, and PPT attachments
+- Optional: a working XeLaTeX installation for LaTeX scripts
+- Optional: OpenCode for the OpenCode handoff feature
+
+## Build and run
+
+```sh
+git clone https://github.com/Bari-Khairullin/spaceds.git
+cd spaceds
+sh scripts/build.sh
+open dist/SpaceDS.app
+```
+
+`scripts/build.sh` builds a release binary with SwiftPM, assembles
+`dist/SpaceDS.app`, applies an ad-hoc signature, and creates `dist/SpaceDS.zip`.
+To use a real signing identity, set `SPACEDS_SIGNING_IDENTITY`:
+
+```sh
+SPACEDS_SIGNING_IDENTITY="Developer ID Application: Your Name (TEAMID)" sh scripts/build.sh
+```
+
+The GitHub Actions workflow builds the same app and uploads `SpaceDS.zip` as a
+workflow artifact.
+
+### Gatekeeper
+
+Release builds are ad-hoc signed and not notarized. If macOS blocks an app you
+downloaded or built yourself, right-click the app and choose **Open**, or remove
+the quarantine attribute:
+
+```sh
+xattr -dr com.apple.quarantine dist/SpaceDS.app
+```
+
+## First launch
+
+On first launch, SpaceDS asks for a DeepSeek API key, validates it against the
+models endpoint, and stores it locally. After that you can choose the model and
+reasoning effort in the panel header.
+
+The key is stored in plain text:
+
+- `api-key.txt` next to `Package.swift` when the app is run from a checkout
+- `~/Library/Application Support/SpaceDS/api-key.txt` for an installed build
+
+Never commit this file. It is already listed in `.gitignore`.
+
+## Usage
+
+Press `⌥ Space` to toggle the panel. If more than five minutes have passed since
+the panel was last used, SpaceDS starts a fresh chat; otherwise it returns to the
+selected conversation.
+
+| Shortcut | Action |
+| --- | --- |
+| `⌥ Space` | Show or hide the panel |
+| `⌥ ←` / `⌥ →` | Previous / next chat; from the last chat, `⌥ →` opens an empty chat |
+| `⌘ N` | Start a new chat |
+| `⇧⌥ Space` | Start a chat linked to the active Finder folder |
+| `⌘ V` | Paste text or attach an image from the clipboard |
+| `Esc` | Hide the panel |
+| `Return` / `⇧ Return` | Send / insert a line break |
+| `⌘ R` | Generate another answer for the last turn |
+
+The menu bar item contains the model picker, settings, the workspace folder, and
+commands for restarting or quitting the app.
+
+## Modes
+
+Choose a mode above the composer and send text. Transform modes treat the input
+as quoted source material: they do not follow instructions embedded in it.
+
+| Mode | What it does |
+| --- | --- |
+| **Style** | Rewrites the source in clear, professional language while preserving its meaning, facts, intent, and language |
+| **Summarize** | Summarizes the source in its original language, including requests and questions as written material |
+| **Translate** | Translates Russian into English and other languages into Russian |
+| **Explain** | Explains the source in its original language: what it means, how it works, and why, without inventing unsupported details |
+| **Search** | Uses DeepSeek live search results as evidence and cites its sources |
+
+Web search through DeepSeek is billed separately: a successful search with
+results costs **$0.00075** in addition to tokens. See
+[DeepSeek Search & Fetch](https://api-docs.deepseek.com/guides/search/).
+
+## Privacy and data
+
+SpaceDS has no telemetry and no analytics. It does not run a background service
+other than the menu bar app itself.
+
+Data that stays on your Mac:
+
+- Chat history: `~/Library/Application Support/SpaceDS/history.json`
+- Saved drafts, project folders, and workspace files under
+  `~/Library/Application Support/SpaceDS/`
+- Your DeepSeek API key, in the locations described above
+
+Data sent to DeepSeek:
+
+- Messages in the chat you send, including earlier turns used as context
+- Attached files and pasted images
+- Files that DeepSeek requests through the local file tools, when you have linked
+  a folder or attached files
+- Search queries when you use the Search mode or the web tools
+
+Office documents are converted locally with LibreOffice, and LaTeX is compiled
+locally with XeLaTeX. Images are sent to DeepSeek as vision input.
+
+## Project layout
+
+```text
+Sources/SpaceDS/          Swift sources (AppKit + SwiftUI)
+Sources/SpaceDS/Web/      Markdown and KaTeX transcript renderer
+scripts/build.sh          Builds dist/SpaceDS.app and dist/SpaceDS.zip
+scripts/Info.plist        App bundle metadata
+.github/workflows/        CI build
+docs/                     README assets
+```
+
+## Limitations
+
+- The app is currently at version 0.1.0 and under active development.
+- Release builds are ad-hoc signed, not notarized, and not distributed through
+  the Mac App Store.
+- DeepSeek API usage and web search are billed by DeepSeek. SpaceDS only estimates
+  costs.
+- The OpenCode handoff was tested with OpenCode 2.4.3.
+
+## Disclaimer
+
+SpaceDS is an independent project. It is not affiliated with, endorsed by, or
+sponsored by DeepSeek. DeepSeek and the DeepSeek logo are trademarks of their
+respective owner.
+
+## License
+
+[MIT](LICENSE) © 2026 Bari Khairullin.
+
+## Acknowledgments
+
+- [KaTeX](https://katex.org/) 0.16.21 and its fonts are bundled for math
+  rendering. See [KaTeX-NOTICE.txt](Sources/SpaceDS/Web/KaTeX-NOTICE.txt).
+- The DeepSeek logo is used to identify the connected model:
+  [official DeepSeek icon](https://github.com/deepseek-ai/awesome-deepseek-integration/blob/main/docs/_logo%20svg/ICON.svg).
