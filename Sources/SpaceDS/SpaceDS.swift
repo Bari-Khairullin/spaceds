@@ -19,6 +19,13 @@ enum SpaceDS {
 
 private final class ChatPanel: NSPanel {
     override var canBecomeKey: Bool { true }
+
+    override func standardWindowButton(_ button: NSWindow.ButtonType) -> NSButton? {
+        switch button {
+        case .closeButton, .miniaturizeButton, .zoomButton: return nil
+        default: return super.standardWindowButton(button)
+        }
+    }
 }
 
 @MainActor
