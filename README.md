@@ -18,6 +18,26 @@
   <img src="docs/screenshot.jpg" alt="SpaceDS chat panel" width="760">
 </p>
 
+## When you need it
+
+SpaceDS is built for the small, frequent tasks that should not cost you a context
+switch. Open the panel, ask, and get back to what you were doing:
+
+- **Ask a quick question** — get a concise answer without leaving the app you are
+  working in.
+- **Draft LaTeX quickly** — generate a formula or a ready-to-paste LaTeX block
+  while you are editing a document.
+- **Ask what is going on in a folder** — link the active Finder folder and ask
+  about the files inside it; SpaceDS reads them only when the model needs them.
+- **Explain an image** — paste a screenshot or attach a picture and ask what it
+  shows.
+- **Rewrite text on the spot** — choose Style, Summarize, Translate, or Explain
+  and transform the text in a single step.
+- **Check something current** — use Search to get an answer backed by live web
+  results and cited sources.
+- **Turn an answer into something runnable** — save a generated Python or LaTeX
+  block and run it in the workspace.
+
 ## Overview
 
 SpaceDS puts a compact chat panel one keyboard shortcut away. It talks to the
