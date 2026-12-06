@@ -19,13 +19,6 @@ enum SpaceDS {
 
 private final class ChatPanel: NSPanel {
     override var canBecomeKey: Bool { true }
-
-    override func standardWindowButton(_ button: NSWindow.ButtonType) -> NSButton? {
-        switch button {
-        case .closeButton, .miniaturizeButton, .zoomButton: return nil
-        default: return super.standardWindowButton(button)
-        }
-    }
 }
 
 @MainActor
@@ -60,6 +53,9 @@ private final class AppController: NSObject, NSApplicationDelegate, NSWindowDele
         )
         panel.titleVisibility = .hidden
         panel.titlebarAppearsTransparent = true
+        for type in [NSWindow.ButtonType.closeButton, .miniaturizeButton, .zoomButton] {
+            panel.standardWindowButton(type)?.isHidden = true
+        }
         panel.isReleasedWhenClosed = false
         panel.isFloatingPanel = true
         panel.hidesOnDeactivate = false
