@@ -616,6 +616,7 @@ private struct ChatView: View {
             .overlay(alignment: .bottom) {
                 Rectangle().fill(hairline).frame(height: 1)
             }
+            .padding(.top, 10)
             if let error = store.storageError {
                 Text(error).font(.caption).foregroundStyle(.red).padding(6)
             }
@@ -684,6 +685,7 @@ private struct ChatView: View {
             }
         }
         .background(surface.opacity(0.94))
+        .ignoresSafeArea(.container, edges: .top)
         .tint(blue)
         .onAppear { focus = true }
         .onChange(of: focus, initial: true) { _, focused in store.composerFocused = focused }
