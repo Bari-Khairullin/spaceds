@@ -715,13 +715,18 @@ private struct ChatView: View {
                         store.modes[store.draftID] = selected ? nil : mode
                         focus = true
                     } label: {
-                        Label(mode.rawValue, systemImage: mode.symbol)
-                            .font(.system(size: 11, weight: .semibold))
-                            .labelStyle(.titleAndIcon)
-                            .padding(.horizontal, 9)
-                            .padding(.vertical, 5)
-                            .foregroundStyle(selected ? blue : Color.secondary)
-                            .background(selected ? blue.opacity(0.15) : Color.primary.opacity(0.045), in: Capsule())
+                        HStack(spacing: 5) {
+                            Text("⌘\(index + 1)")
+                                .font(.system(size: 10, weight: .semibold, design: .rounded))
+                                .foregroundStyle(selected ? blue.opacity(0.7) : Color.secondary.opacity(0.6))
+                            Image(systemName: mode.symbol)
+                            Text(mode.rawValue)
+                        }
+                        .font(.system(size: 11, weight: .semibold))
+                        .foregroundStyle(selected ? blue : Color.secondary)
+                        .padding(.horizontal, 9)
+                        .padding(.vertical, 5)
+                        .background(selected ? blue.opacity(0.15) : Color.primary.opacity(0.045), in: Capsule())
                     }
                     .buttonStyle(.plain)
                     .help("\(mode.rawValue) (⌘\(index + 1))")
