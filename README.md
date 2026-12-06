@@ -15,7 +15,7 @@
 </p>
 
 <p align="center">
-  <img src="docs/screenshot.jpg?v=2" alt="SpaceDS chat panel" width="760">
+  <img src="docs/screenshot.jpg?v=3" alt="SpaceDS chat panel" width="760">
 </p>
 
 ## When you need it
