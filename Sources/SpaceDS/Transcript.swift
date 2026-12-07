@@ -37,6 +37,7 @@ struct Transcript: NSViewRepresentable {
             try values.encode(id, forKey: .id)
             try values.encode(turns.map { turn in
                 VisibleTurn(question: turn.question, answer: turn.answer, citations: turn.citations,
+                            search: turn.mode == .search,
                             attachments: (turn.attachments ?? []).map {
                                 VisibleAttachment(name: $0.name, pasted: $0.pasted)
                             })
@@ -50,6 +51,7 @@ struct Transcript: NSViewRepresentable {
             let question: String
             let answer: String?
             let citations: [Citation]
+            let search: Bool
             let attachments: [VisibleAttachment]
         }
 

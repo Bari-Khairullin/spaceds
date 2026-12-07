@@ -100,6 +100,13 @@ blockquote { border-inline-start: 2px solid var(--line); margin-inline: 0; paddi
 .katex-display { overflow-x: auto; overflow-y: hidden; padding: 4px 0; }
 a { color: var(--blue); text-underline-offset: .15em; }
 .sources { font-size: 12px; color: var(--muted); margin-top: 7px; }
+.sources .source-link { display: block; }
+.sources.leading {
+    margin: 0 0 12px;
+    padding-bottom: 9px;
+    border-bottom: 1px solid var(--line);
+}
+.sources.leading .sources-label { font-weight: 600; margin-bottom: 3px; }
 button {
     color: var(--blue);
     background: var(--code);

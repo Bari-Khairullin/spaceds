@@ -151,14 +151,15 @@ commands for restarting or quitting the app.
 
 Choose a mode above the composer or press `⌘1`–`⌘4`, then send text. Press the
 same shortcut again to turn the mode off. Transform modes treat the input as
-quoted source material: they do not follow instructions embedded in it.
+quoted source material: they do not follow instructions embedded in it. Search
+answers show their source links first, above the answer.
 
 | Mode | What it does |
 | --- | --- |
-| **Style** (`⌘1`) | Rewrites the source in clear, professional language while preserving its meaning, facts, intent, and language |
+| **Style** (`⌘1`) | Rewrites the source so it sounds natural and human, preserving its meaning, facts, intent, and the author's voice; removes filler and AI-sounding phrasing |
 | **Translate** (`⌘2`) | Translates Russian into English and other languages into Russian |
-| **Explain** (`⌘3`) | Explains the source in its original language: what it means, how it works, and why, without inventing unsupported details |
-| **Search** (`⌘4`) | Uses DeepSeek live search results as evidence and cites its sources |
+| **Explain** (`⌘3`) | Explains the essential meaning briefly in the source's language; leads with the core idea and avoids restating or padding |
+| **Search** (`⌘4`) | Uses live DeepSeek search results as evidence; the clickable source links appear above the answer |
 
 Web search through DeepSeek is billed separately: a successful search with
 results costs **$0.00075** in addition to tokens. See

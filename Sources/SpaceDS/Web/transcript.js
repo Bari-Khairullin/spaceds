@@ -131,6 +131,28 @@ function render(snapshot) {
         }
         const answer = element("div", article);
         answer.className = "answer";
+        const links = [];
+        const seen = new Set();
+        for (const citation of turn.citations) {
+            if (seen.has(citation.url)) continue;
+            const holder = document.createElement("div");
+            if (link(holder, citation.title, citation.url)) {
+                seen.add(citation.url);
+                const anchor = holder.firstElementChild;
+                anchor.className = "source-link";
+                links.push(anchor);
+            }
+        }
+        // Search answers put their evidence first; other answers keep sources
+        // at the end.
+        const drawSources = (leading) => {
+            if (!links.length) return;
+            const sources = element("div", answer);
+            sources.className = leading ? "sources leading" : "sources";
+            if (leading) element("div", sources, "Sources").className = "sources-label";
+            for (const anchor of links) sources.append(anchor);
+        };
+        if (turn.search) drawSources(true);
         const generating = index === snapshot.turns.length - 1 && snapshot.live != null;
         const text = turn.answer ?? (generating ? snapshot.live : null);
         if (text) markdown(answer, text, Boolean(turn.answer));
@@ -144,14 +166,7 @@ function render(snapshot) {
             for (let i = 0; i < 3; i++) element("i", dots);
             element("span", status, turn.answer ? "Preparing a new answer" : "Preparing your answer");
         }
-        const seen = new Set();
-        for (const citation of turn.citations) {
-            if (seen.has(citation.url)) continue;
-            const source = element("div", answer);
-            source.className = "sources";
-            if (link(source, citation.title, citation.url)) seen.add(citation.url);
-            else source.remove();
-        }
+        if (!turn.search) drawSources(false);
     }
     // Reveal a newly sent question or a different chat, but never follow an
     // answer that is still arriving: the viewport must stay where it is.
