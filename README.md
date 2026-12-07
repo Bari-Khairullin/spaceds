@@ -156,7 +156,7 @@ answers show their source links first, above the answer.
 
 | Mode | What it does |
 | --- | --- |
-| **Style** (`⌘1`) | Rewrites the source so it sounds natural and human, preserving its meaning, facts, intent, and the author's voice; removes filler and AI-sounding phrasing |
+| **Style** (`⌘1`) | Rewrites the source so it sounds natural and human, preserving its meaning, facts, intent, and the author's voice; removes filler, stock phrases, and AI clichés such as the “not just X, it’s Y” frame |
 | **Translate** (`⌘2`) | Translates Russian into English and other languages into Russian |
 | **Explain** (`⌘3`) | Explains the essential meaning briefly in the source's language; leads with the core idea and avoids restating or padding |
 | **Search** (`⌘4`) | Uses live DeepSeek search results as evidence; the clickable source links appear above the answer |
