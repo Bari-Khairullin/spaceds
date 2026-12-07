@@ -52,6 +52,9 @@ used, and dismissed without leaving the current app.
 
 - **Global panel** — press `⌥ Space` to show or hide SpaceDS from any app. The
   floating panel is up to 520 × 520 points and focuses the composer on open.
+- **Works over full-screen apps** — the panel appears above apps in full-screen
+  mode and follows you to the active Space, so you can use it without leaving
+  what you are doing.
 - **Streaming answers** — responses appear as they are generated. The transcript
   stays where you left it instead of following every new line.
 - **Model and reasoning control** — pick a model from `/models` and choose one of
