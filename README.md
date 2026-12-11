@@ -120,7 +120,7 @@ SPACEDS_SIGNING_IDENTITY="Developer ID Application: Your Name (TEAMID)" sh scrip
 ```
 
 The GitHub Actions workflow builds the same app and uploads `SpaceDS.zip` as a
-workflow artifact. Pushing a version tag such as `v0.2.0` stamps that version into
+workflow artifact. Pushing a version tag such as `v0.2.1` stamps that version into
 the app and publishes the ZIP as a stable GitHub release.
 
 Run `sh scripts/readme-screenshot.sh` in a macOS desktop session to generate
