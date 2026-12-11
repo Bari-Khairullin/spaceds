@@ -5,6 +5,7 @@ struct Turn: Codable, Identifiable {
     let question: String
     var answer: String?
     var citations: [Citation] = []
+    var files: [WrittenFile]?
     var output: Data?
     var usage: Usage?
     var mode: PromptMode?
@@ -27,18 +28,21 @@ final class ChatStore: ObservableObject {
     @Published var modes: [UUID: PromptMode] = [:]
     @Published var drafts: [UUID: String] = [:]
     @Published var live: [UUID: String] = [:]
+    @Published private(set) var sentTurn: (id: UUID, time: TimeInterval)?
     @Published var errors: [UUID: String] = [:]
     @Published var storageError: String?
     @Published var keyDraft = ""
     @Published var editingKey = false
+    @Published var showingShortcuts = false
     @Published var keyError: String?
     @Published var savingKey = false
     @Published var attachmentDrafts: [UUID: [Attachment]] = [:]
     @Published var composerError: String?
     @Published var models: [DeepSeekModel] = DeepSeek.fallbackModels
-    @Published var modelID = UserDefaults.standard.string(forKey: "modelID") ?? DeepSeek.defaultModel
-    @Published var effort = UserDefaults.standard.string(forKey: "effort") ?? DeepSeek.defaultEffort
+    @Published var modelID = DeepSeek.defaultModel
+    @Published var effort = DeepSeek.defaultEffort
     var composerFocused = false
+    let isPreview: Bool
     private(set) var key: String?
     private let empty = UUID()
     private let file: URL
@@ -47,15 +51,34 @@ final class ChatStore: ObservableObject {
     var draftID: UUID { selected ?? empty }
     var chat: Chat? { chats.first { $0.id == selected } }
 
+    /// The chat behind the composer, creating an empty one for the current draft when needed.
+    @discardableResult
+    func currentChat() -> Chat? {
+        if selected == nil {
+            materializeDraft()
+            save()
+        }
+        return chat
+    }
+
     var model: DeepSeekModel {
         models.first { $0.id == modelID } ?? DeepSeek.fallbackModels[0]
     }
 
     var efforts: [String] { model.supportedEfforts }
 
-    init() {
+    init(preview: Chat? = nil) {
+        isPreview = preview != nil
         file = URL.applicationSupportDirectory.appending(path: "SpaceDS/history.json")
+        if let preview {
+            canSave = false
+            chats = [preview]
+            selected = preview.id
+            return
+        }
         let defaults = UserDefaults.standard
+        modelID = defaults.string(forKey: "modelID") ?? DeepSeek.defaultModel
+        effort = defaults.string(forKey: "effort") ?? DeepSeek.defaultEffort
         if let data = defaults.data(forKey: "modelsCache"),
            let cached = try? JSONDecoder().decode([DeepSeekModel].self, from: data), !cached.isEmpty {
             models = cached
@@ -112,6 +135,13 @@ final class ChatStore: ObservableObject {
         persistSelection()
     }
 
+    /// Steps through the model's effort levels, wrapping at both ends.
+    func cycleEffort(_ step: Int) {
+        guard efforts.count > 1, let index = efforts.firstIndex(of: effort) else { return }
+        let next = ((index + step) % efforts.count + efforts.count) % efforts.count
+        selectEffort(efforts[next])
+    }
+
     private func reconcileSelection() {
         if !models.contains(where: { $0.id == modelID }) {
             modelID = models.first?.id ?? DeepSeek.defaultModel
@@ -128,6 +158,7 @@ final class ChatStore: ObservableObject {
     }
 
     private func persistSelection() {
+        guard !isPreview else { return }
         UserDefaults.standard.set(modelID, forKey: "modelID")
         UserDefaults.standard.set(effort, forKey: "effort")
     }
@@ -136,11 +167,23 @@ final class ChatStore: ObservableObject {
 
     func chooseAttachments() {
         let picker = NSOpenPanel()
+        picker.canChooseFiles = true
+        picker.canChooseDirectories = true
         picker.allowsMultipleSelection = true
         picker.prompt = "Attach"
         guard picker.runModal() == .OK else { return }
-        let files = picker.urls.map { Attachment(path: $0.resolvingSymlinksInPath().standardizedFileURL.path) }
+        var folder: URL?
+        var files: [Attachment] = []
+        for url in picker.urls {
+            let isDirectory = (try? url.resourceValues(forKeys: [.isDirectoryKey]))?.isDirectory == true
+            if isDirectory {
+                if folder == nil { folder = url }
+            } else {
+                files.append(Attachment(path: url.resolvingSymlinksInPath().standardizedFileURL.path))
+            }
+        }
         attachmentDrafts[draftID, default: []].append(contentsOf: files)
+        if let folder { linkFolder(folder) }
         composerError = nil
     }
 
@@ -162,13 +205,31 @@ final class ChatStore: ObservableObject {
         picker.prompt = "Use Folder"
         if let folder = chat?.fileFolder { picker.directoryURL = URL(fileURLWithPath: folder) }
         guard picker.runModal() == .OK, let url = picker.url else { return }
-        setFileFolder(url)
+        linkFolder(url)
+    }
+
+    /// Grants a folder for local reads and links it to the chat for OpenCode.
+    func linkFolder(_ url: URL) {
+        if selected == nil { materializeDraft() }
+        guard let index = chats.firstIndex(where: { $0.id == selected }) else { return }
+        let path = url.resolvingSymlinksInPath().standardizedFileURL.path
+        chats[index].fileFolder = path
+        chats[index].projectDirectory = path
+        save()
     }
 
     func setFileFolder(_ url: URL?) {
         if selected == nil { materializeDraft() }
         guard let index = chats.firstIndex(where: { $0.id == selected }) else { return }
         chats[index].fileFolder = url?.resolvingSymlinksInPath().standardizedFileURL.path
+        save()
+    }
+
+    func unlinkFolder() {
+        guard let index = chats.firstIndex(where: { $0.id == selected }) else { return }
+        let folder = chats[index].fileFolder
+        chats[index].fileFolder = nil
+        if chats[index].projectDirectory == folder { chats[index].projectDirectory = nil }
         save()
     }
 
@@ -218,6 +279,7 @@ final class ChatStore: ObservableObject {
         let current = chats.firstIndex { $0.id == selected } ?? chats.count
         let target = current + step
         guard target >= 0, target <= chats.count else { return }
+        showingShortcuts = false
         selected = target == chats.count ? nil : chats[target].id
     }
 
@@ -226,6 +288,7 @@ final class ChatStore: ObservableObject {
         selected = nil
         modes[empty] = nil
         composerError = nil
+        showingShortcuts = false
     }
 
     func send() {
@@ -238,6 +301,7 @@ final class ChatStore: ObservableObject {
         drafts[draftID] = nil
         attachmentDrafts[draftID] = nil
         chats[index].turns.append(turn)
+        sentTurn = (turn.id, ProcessInfo.processInfo.systemUptime)
         save()
         request(chatID: chats[index].id, key: key, model: modelID, effort: effort)
     }
@@ -259,6 +323,7 @@ final class ChatStore: ObservableObject {
            let position = chats[index].turns.firstIndex(where: { $0.id == turn.id }) {
             chats[index].turns[position].model = model
             chats[index].turns[position].effort = effort
+            if alternate { chats[index].turns[position].files = nil }
             save()
         }
         live[chatID] = ""
@@ -297,7 +362,7 @@ final class ChatStore: ObservableObject {
                     }
                     if item.id == turn.id {
                         for file in attachments where !file.pasted {
-                            try LocalFiles(folder: nil, attachments: [file]).checkAttachment(file)
+                            try LocalFiles(folder: nil, attachments: [file], workspace: nil).checkAttachment(file)
                         }
                     }
                     input.append(["role": "user", "content": parts.count == 1 ? message as Any : parts as Any])
@@ -306,8 +371,9 @@ final class ChatStore: ObservableObject {
                         input.append(contentsOf: output)
                     }
                 }
-                let (answer, citations, output, usage) = try await DeepSeek.answer(key: key, model: model, effort: effort, input: input, mode: turn.mode, question: turn.question, alternate: alternate,
-                    local: LocalFiles(folder: chat.fileFolder, attachments: context.flatMap { $0.attachments ?? [] }.filter { !$0.pasted }),
+                let (answer, citations, files, output, usage) = try await DeepSeek.answer(key: key, model: model, effort: effort, input: input, mode: turn.mode, question: turn.question, alternate: alternate,
+                    local: LocalFiles(folder: chat.fileFolder, attachments: context.flatMap { $0.attachments ?? [] }.filter { !$0.pasted },
+                                      workspace: Workspace.root.appending(path: "Generated/\(chatID.uuidString)", directoryHint: .isDirectory)),
                     reportFileError: { message in
                         errors[chatID] = [errors[chatID], message].compactMap { $0 }.joined(separator: "\n")
                     }) {
@@ -317,6 +383,7 @@ final class ChatStore: ObservableObject {
                       let position = chats[index].turns.firstIndex(where: { $0.id == turn.id }) else { return }
                 chats[index].turns[position].answer = answer
                 chats[index].turns[position].citations = citations
+                chats[index].turns[position].files = files.isEmpty ? nil : files
                 chats[index].turns[position].output = output
                 chats[index].turns[position].usage = usage
                 save()
@@ -332,7 +399,8 @@ final class ChatStore: ObservableObject {
         }
     }
 
-    func openInOpenCode(_ chat: Chat, directory: URL, create: Bool = false) {
+    func openInOpenCode(_ chat: Chat, directory: URL, create: Bool = false,
+                        handoff: OpenCode.Handoff = .conversation) {
         do {
             if create {
                 try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
@@ -342,9 +410,11 @@ final class ChatStore: ObservableObject {
                   isDirectory.boolValue, let index = chats.firstIndex(where: { $0.id == chat.id }) else {
                 throw AppError.message("The project folder is unavailable.")
             }
-            let launcher = try OpenCode.prepare(chat: chats[index], directory: directory)
-            chats[index].projectDirectory = directory.path
-            save()
+            let launcher = try OpenCode.prepare(chat: chats[index], directory: directory, handoff: handoff)
+            if handoff != .editApp, !create {
+                chats[index].projectDirectory = directory.path
+                save()
+            }
             let configuration = NSWorkspace.OpenConfiguration()
             let terminal = URL(fileURLWithPath: "/System/Applications/Utilities/Terminal.app")
             NSWorkspace.shared.open([launcher], withApplicationAt: terminal, configuration: configuration) { _, error in
@@ -353,15 +423,30 @@ final class ChatStore: ObservableObject {
         } catch { NSApp.presentError(error) }
     }
 
-    func chooseOpenCodeFolder(_ chat: Chat) {
-        let picker = NSOpenPanel()
-        picker.canChooseDirectories = true
-        picker.canChooseFiles = false
-        picker.allowsMultipleSelection = false
-        picker.prompt = "Link and Open"
-        if let path = chat.projectDirectory { picker.directoryURL = URL(fileURLWithPath: path) }
-        guard picker.runModal() == .OK, let directory = picker.url else { return }
-        openInOpenCode(chat, directory: directory)
+    /// Opens the current chat in OpenCode, using the linked folder when there is one.
+    func openCurrentInOpenCode() {
+        guard let chat = currentChat() else { return }
+        if let folder = chat.projectDirectory {
+            openInOpenCode(chat, directory: URL(fileURLWithPath: folder))
+        } else {
+            let directory = Workspace.root.appending(path: "Projects/\(chat.id.uuidString)")
+            openInOpenCode(chat, directory: directory, create: true)
+        }
+    }
+
+    /// Opens the conversation in the SpaceDS source tree so the app can be edited in OpenCode.
+    func editApp(_ chat: Chat) {
+        guard let directory = OpenCode.appDirectory else {
+            NSApp.presentError(AppError.message(
+                "The SpaceDS source code was not found. Run SpaceDS from its source checkout to edit it in OpenCode."))
+            return
+        }
+        openInOpenCode(chat, directory: directory, handoff: .editApp)
+    }
+
+    func editCurrentApp() {
+        guard let chat = currentChat() else { return }
+        editApp(chat)
     }
 
     private func save() {

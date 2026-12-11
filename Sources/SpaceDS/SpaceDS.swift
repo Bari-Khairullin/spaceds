@@ -8,7 +8,14 @@ import ServiceManagement
 enum SpaceDS {
     @MainActor static func main() {
         let app = NSApplication.shared
-        let controller = AppController()
+        let arguments = CommandLine.arguments
+        let screenshot = arguments.dropFirst().first == "--readme-screenshot"
+        if screenshot && arguments.count != 3 {
+            fputs("Usage: SpaceDS --readme-screenshot OUTPUT.png\n", stderr)
+            exit(EXIT_FAILURE)
+        }
+        let output = screenshot ? URL(fileURLWithPath: arguments[2]) : nil
+        let controller = AppController(screenshotOutput: output)
         app.delegate = controller
         app.setActivationPolicy(.accessory)
         app.run()
@@ -21,9 +28,16 @@ private final class ChatPanel: NSPanel {
     override var canBecomeKey: Bool { true }
 }
 
+private final class PanelPresentation: ObservableObject {
+    @Published var freshOpening: TimeInterval?
+    @Published var isVisible = false
+}
+
 @MainActor
 private final class AppController: NSObject, NSApplicationDelegate, NSWindowDelegate {
-    private let store = ChatStore()
+    private let store: ChatStore
+    private let screenshotOutput: URL?
+    private let presentation = PanelPresentation()
     private var panel: ChatPanel!
     private var statusItem: NSStatusItem?
     private var shortcuts: Any?
@@ -33,18 +47,24 @@ private final class AppController: NSObject, NSApplicationDelegate, NSWindowDele
     private var handler: EventHandlerRef?
     private var lastOpened: ContinuousClock.Instant?
     private var modifiers = UInt32(optionKey)
+    private let shortcutSummary = ShortcutSummary(UInt32(optionKey))
     private var isHiding = false
     private var animationGeneration = 0
 
-    private static let showDuration: TimeInterval = 0.18
-    private static let hideDuration: TimeInterval = 0.14
-    private static let slideDistance: CGFloat = 8
+    private static let showDuration: TimeInterval = 0.23
+    private static let hideDuration: TimeInterval = 0.16
+    private static let slideDistance: CGFloat = 5
     private static let modeKeys: [UInt16: PromptMode] = [
         UInt16(kVK_ANSI_1): .style,
         UInt16(kVK_ANSI_2): .translate,
         UInt16(kVK_ANSI_3): .explain,
         UInt16(kVK_ANSI_4): .search,
     ]
+
+    init(screenshotOutput: URL?) {
+        self.screenshotOutput = screenshotOutput
+        store = ChatStore(preview: screenshotOutput.map { _ in ReadmeScreenshot.chat })
+    }
 
     private var reduceMotion: Bool {
         NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
@@ -54,22 +74,28 @@ private final class AppController: NSObject, NSApplicationDelegate, NSWindowDele
         installEditMenu()
         panel = ChatPanel(
             contentRect: NSRect(x: 0, y: 0, width: 520, height: 520),
-            styleMask: [.titled, .closable, .fullSizeContentView],
+            styleMask: .borderless,
             backing: .buffered, defer: false
         )
-        panel.titleVisibility = .hidden
-        panel.titlebarAppearsTransparent = true
-        for type in [NSWindow.ButtonType.closeButton, .miniaturizeButton, .zoomButton] {
-            panel.standardWindowButton(type)?.isHidden = true
-        }
+        panel.title = "SpaceDS"
+        panel.isOpaque = false
+        panel.backgroundColor = .clear
+        panel.hasShadow = true
+        panel.isMovableByWindowBackground = true
         panel.isReleasedWhenClosed = false
         panel.isFloatingPanel = true
         panel.hidesOnDeactivate = false
         panel.collectionBehavior = [.moveToActiveSpace, .fullScreenAuxiliary]
         panel.delegate = self
-        panel.contentView = NSHostingView(rootView: ChatView(store: store, settings: { [weak self] in
-            self?.chooseShortcut()
-        }))
+        let chat = ChatView(store: store, presentation: presentation, shortcut: shortcutSummary,
+                            shortcuts: { [weak self] in self?.showShortcuts() },
+                            editShortcut: { [weak self] in self?.chooseShortcut() })
+        if let screenshotOutput {
+            presentation.isVisible = true
+            ReadmeScreenshot.capture(panel: panel, content: chat, to: screenshotOutput)
+            return
+        }
+        panel.contentView = NSHostingView(rootView: chat)
         var event = EventTypeSpec(eventClass: OSType(kEventClassKeyboard), eventKind: UInt32(kEventHotKeyPressed))
         let status = InstallEventHandler(GetApplicationEventTarget(), { _, event, pointer in
             guard let pointer else { return OSStatus(eventNotHandledErr) }
@@ -88,6 +114,7 @@ private final class AppController: NSObject, NSApplicationDelegate, NSWindowDele
         }, 1, &event, Unmanaged.passUnretained(self).toOpaque(), &handler)
         let saved = UserDefaults.standard.integer(forKey: "shortcutModifiers")
         if saved != 0 { modifiers = UInt32(saved) }
+        shortcutSummary.modifiers = modifiers
         let registered = status == noErr && registerShortcut(modifiers)
         NotificationCenter.default.addObserver(
             self, selector: #selector(appDidResignActive(_:)),
@@ -111,14 +138,16 @@ private final class AppController: NSObject, NSApplicationDelegate, NSWindowDele
             guard self.panel.isKeyWindow else { return event }
             let flags = event.modifierFlags.intersection([.option, .command, .control, .shift])
             if event.keyCode == UInt16(kVK_Escape), flags.isEmpty {
-                if self.store.editingKey && self.store.key != nil && !self.store.savingKey {
+                if self.store.showingShortcuts {
+                    self.store.showingShortcuts = false
+                } else if self.store.editingKey && self.store.key != nil && !self.store.savingKey {
                     self.store.editingKey = false
                 } else {
                     self.hide()
                 }
                 return nil
             }
-            guard !self.store.editingKey else { return event }
+            guard !self.store.editingKey, !self.store.showingShortcuts else { return event }
             if flags == .command, !event.isARepeat, let mode = Self.modeKeys[event.keyCode] {
                 let selected = self.store.modes[self.store.draftID]
                 self.store.modes[self.store.draftID] = selected == mode ? nil : mode
@@ -127,6 +156,14 @@ private final class AppController: NSObject, NSApplicationDelegate, NSWindowDele
             if flags == .option {
                 if event.keyCode == UInt16(kVK_LeftArrow) { self.store.move(-1); return nil }
                 if event.keyCode == UInt16(kVK_RightArrow) { self.store.move(1); return nil }
+                if !event.isARepeat, event.keyCode == UInt16(kVK_UpArrow) {
+                    self.store.cycleEffort(1)
+                    return nil
+                }
+                if !event.isARepeat, event.keyCode == UInt16(kVK_DownArrow) {
+                    self.store.cycleEffort(-1)
+                    return nil
+                }
             }
             if flags == .command, event.keyCode == UInt16(kVK_ANSI_V), self.pasteComposerImage() { return nil }
             if flags == .command, event.charactersIgnoringModifiers == "r" {
@@ -162,7 +199,7 @@ private final class AppController: NSObject, NSApplicationDelegate, NSWindowDele
         add("New Chat", #selector(newFromMenu))
         menu.addItem(.separator())
         add("Open Workspace", #selector(openWorkspaceFromMenu))
-        add("Keyboard Shortcut…", #selector(shortcutFromMenu))
+        add("Keyboard Shortcuts…", #selector(shortcutsFromMenu))
         menu.addItem(.separator())
         add("Restart SpaceDS", #selector(relaunchFromMenu))
         add("Quit SpaceDS", #selector(quitFromMenu), shortcut: "q")
@@ -179,7 +216,7 @@ private final class AppController: NSObject, NSApplicationDelegate, NSWindowDele
 
     @objc private func openWorkspaceFromMenu() { Workspace.open() }
 
-    @objc private func shortcutFromMenu() { chooseShortcut() }
+    @objc private func shortcutsFromMenu() { showShortcuts() }
 
     @objc private func quitFromMenu() { NSApp.terminate(nil) }
 
@@ -271,8 +308,15 @@ private final class AppController: NSObject, NSApplicationDelegate, NSWindowDele
         if let hotKey { UnregisterEventHotKey(hotKey) }
         hotKey = newKey
         modifiers = flags
+        shortcutSummary.modifiers = flags
         UserDefaults.standard.set(Int(flags), forKey: "shortcutModifiers")
         return true
+    }
+
+    private func showShortcuts() {
+        guard !store.editingKey else { show(); return }
+        store.showingShortcuts = true
+        show(startFreshIfIdle: false)
     }
 
     private func chooseShortcut(conflict: Bool = false) {
@@ -323,6 +367,7 @@ private final class AppController: NSObject, NSApplicationDelegate, NSWindowDele
             return
         }
         isHiding = false
+        presentation.isVisible = true
         guard !reduceMotion else {
             panel.alphaValue = 1
             panel.makeKeyAndOrderFront(nil)
@@ -334,10 +379,14 @@ private final class AppController: NSObject, NSApplicationDelegate, NSWindowDele
             panel.alphaValue = 0
             panel.setFrame(target.offsetBy(dx: 0, dy: -Self.slideDistance), display: false)
         }
+        if !store.editingKey, store.chat?.turns.isEmpty != false,
+           store.drafts[store.draftID, default: ""].isEmpty, store.attachments.isEmpty {
+            presentation.freshOpening = ProcessInfo.processInfo.systemUptime
+        }
         panel.makeKeyAndOrderFront(nil)
         NSAnimationContext.runAnimationGroup { context in
             context.duration = reopening ? Self.showDuration * 0.66 : Self.showDuration
-            context.timingFunction = CAMediaTimingFunction(name: .easeOut)
+            context.timingFunction = CAMediaTimingFunction(controlPoints: 0.22, 0.75, 0.25, 1)
             panel.animator().alphaValue = 1
             panel.animator().setFrame(target, display: true)
         }
@@ -345,7 +394,9 @@ private final class AppController: NSObject, NSApplicationDelegate, NSWindowDele
 
     private func hide() {
         guard panel.isVisible, !isHiding else { return }
+        store.showingShortcuts = false
         animationGeneration += 1
+        presentation.isVisible = false
         guard !reduceMotion else {
             panel.alphaValue = 1
             panel.orderOut(nil)
@@ -389,9 +440,11 @@ private final class AppController: NSObject, NSApplicationDelegate, NSWindowDele
     }
 }
 
-private enum HeaderMenu: Equatable {
+private enum HeaderMenu: Hashable {
     case model
     case effort
+    case openCode
+    case settings
 }
 
 private final class HeaderHover: ObservableObject {
@@ -422,25 +475,40 @@ private func effortName(_ level: String) -> String {
     }
 }
 
+private func shortcutLabel(_ flags: UInt32) -> String {
+    var keys: [String] = []
+    if flags & UInt32(controlKey) != 0 { keys.append("⌃") }
+    if flags & UInt32(optionKey) != 0 { keys.append("⌥") }
+    if flags & UInt32(shiftKey) != 0 { keys.append("⇧") }
+    keys.append("Space")
+    return keys.joined(separator: " ")
+}
+
 private struct ChatView: View {
     @ObservedObject var store: ChatStore
-    let settings: () -> Void
+    @ObservedObject var presentation: PanelPresentation
+    @ObservedObject var shortcut: ShortcutSummary
+    let shortcuts: () -> Void
+    let editShortcut: () -> Void
 
-    @FocusState private var focus: Bool
-    @Environment(\.colorScheme) private var colorScheme
-    @ObservedObject private var hover = HeaderHover()
+    private enum Input: Hashable { case composer, key }
 
-    private var blue: Color {
-        colorScheme == .dark ? Color(red: 0.59, green: 0.72, blue: 1) : Color(red: 0.17, green: 0.32, blue: 0.73)
-    }
+    @FocusState private var focus: Input?
+    @Environment(\.colorSchemeContrast) private var contrast
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @StateObject private var hover = HeaderHover()
 
-    private var surface: Color {
-        colorScheme == .dark ? Color(red: 0.10, green: 0.13, blue: 0.19) : Color(red: 0.95, green: 0.97, blue: 0.99)
-    }
-
-    private var hairline: Color { Color.primary.opacity(colorScheme == .dark ? 0.15 : 0.10) }
+    private let accent = Color.accentColor
+    private var hairline: Color { Color.primary.opacity(contrast == .increased ? 0.42 : 0.11) }
+    private var responding: Bool { store.live[store.draftID] != nil }
 
     private var currentMode: PromptMode? { store.modes[store.draftID] }
+
+    private var openCodeTitle: String {
+        guard let folder = store.chat?.projectDirectory else { return "Open in Default Workspace" }
+        let name = URL(fileURLWithPath: folder).lastPathComponent
+        return name.isEmpty ? "Open in Linked Folder" : "Open in \(name)"
+    }
 
     private var placeholder: String {
         switch currentMode {
@@ -462,21 +530,11 @@ private struct ChatView: View {
         }
     }()
 
-    private var modelMenuShown: Binding<Bool> {
-        Binding(get: { hover.openMenu == .model }, set: { shown in
-            if !shown, hover.openMenu == .model {
+    private func menuShown(_ menu: HeaderMenu) -> Binding<Bool> {
+        Binding(get: { hover.openMenu == menu }, set: { shown in
+            if !shown, hover.openMenu == menu {
                 hover.openMenu = nil
-                hover.lastClosed = .model
-                hover.closedAt = .now
-            }
-        })
-    }
-
-    private var effortMenuShown: Binding<Bool> {
-        Binding(get: { hover.openMenu == .effort }, set: { shown in
-            if !shown, hover.openMenu == .effort {
-                hover.openMenu = nil
-                hover.lastClosed = .effort
+                hover.lastClosed = menu
                 hover.closedAt = .now
             }
         })
@@ -491,10 +549,16 @@ private struct ChatView: View {
         hover.openMenu = menu
     }
 
+    private func dismissMenu(_ action: () -> Void) {
+        hover.openMenu = nil
+        hover.lastClosed = nil
+        action()
+    }
+
     var body: some View {
         VStack(spacing: 0) {
-            HStack(spacing: 11) {
-                if store.key != nil && !store.editingKey {
+            HStack(spacing: 10) {
+                if (store.key != nil || store.isPreview) && !store.editingKey {
                     HStack(spacing: 7) {
                         Button {
                             open(.model)
@@ -517,14 +581,13 @@ private struct ChatView: View {
                             .onHover { hover.model = $0 }
                         }
                         .buttonStyle(.plain)
-                        .popover(isPresented: modelMenuShown, arrowEdge: .top) {
+                        .popover(isPresented: menuShown(.model), arrowEdge: .bottom) {
                             ModelMenu(models: store.models, selected: store.model.id,
-                                      accent: blue, surface: surface) { id in
+                                      accent: accent) { id in
                                 store.selectModel(id)
                                 hover.openMenu = nil
                                 hover.lastClosed = nil
                             }
-                            .presentationBackground(surface)
                         }
                         .help("Model (\(store.model.displayName))")
                         .accessibilityLabel("Model: \(store.model.displayName)")
@@ -537,205 +600,240 @@ private struct ChatView: View {
                             HStack(spacing: 4) {
                                 Text(effortName(store.effort))
                                     .font(.system(size: 11.5, weight: .semibold))
-                                    .foregroundStyle(blue)
+                                    .foregroundStyle(.primary)
                                 Image(systemName: "chevron.down")
                                     .font(.system(size: 7, weight: .semibold))
-                                    .foregroundStyle(blue.opacity(hover.effort ? 0.9 : 0.55))
+                                    .foregroundStyle(Color.secondary.opacity(hover.effort ? 1 : 0.7))
                             }
                             .padding(.vertical, 5)
                             .contentShape(Rectangle())
                             .onHover { hover.effort = $0 }
                         }
                         .buttonStyle(.plain)
-                        .popover(isPresented: effortMenuShown, arrowEdge: .top) {
+                        .popover(isPresented: menuShown(.effort), arrowEdge: .bottom) {
                             EffortMenu(efforts: store.efforts, selected: store.effort,
-                                       accent: blue, surface: surface) { level in
+                                       accent: accent) { level in
                                 store.selectEffort(level)
                                 hover.openMenu = nil
                                 hover.lastClosed = nil
                             }
-                            .presentationBackground(surface)
                         }
                         .help("Reasoning Effort")
                         .accessibilityLabel("Reasoning effort: \(effortName(store.effort))")
                     }
-                    .animation(.easeOut(duration: 0.12), value: hover.model)
-                    .animation(.easeOut(duration: 0.12), value: hover.effort)
-                    .padding(.leading, 50)
+                    .animation(reduceMotion ? nil : .easeOut(duration: 0.12), value: hover.model)
+                    .animation(reduceMotion ? nil : .easeOut(duration: 0.12), value: hover.effort)
+                    .padding(.horizontal, 12)
+                    .frame(height: 41)
+                    .glassEffect()
+                } else {
+                    Label("SpaceDS", systemImage: "sparkle")
+                        .font(.system(size: 13, weight: .semibold))
+                        .padding(.leading, 8)
                 }
-                Spacer()
-                Button { store.move(-1) } label: { Image(systemName: "chevron.left") }
-                    .disabled(store.editingKey || store.chats.isEmpty || store.selected == store.chats.first?.id)
-                    .help("Previous Chat (⌥ ←)")
-                Button { store.move(1) } label: { Image(systemName: "chevron.right") }
-                    .disabled(store.editingKey || store.selected == nil)
-                    .help("Next Chat (⌥ →)")
-                Button(action: store.newChat) { Image(systemName: "square.and.pencil") }
-                    .disabled(store.editingKey)
-                    .help("New Chat (⌘ N)")
-                Menu {
-                    if let chat = store.chat {
-                        if let folder = chat.projectDirectory {
-                            Button("Open in Linked Folder") {
-                                store.openInOpenCode(chat, directory: URL(fileURLWithPath: folder))
-                            }
-                            Divider()
-                        }
-                        Button("Open as Project in Workspace") {
-                            let directory = Workspace.root.appending(path: "Projects/\(chat.id.uuidString)")
-                            store.openInOpenCode(chat, directory: directory, create: true)
-                        }
-                        Button("Choose and Link Folder…") { store.chooseOpenCodeFolder(chat) }
-                    }
-                } label: { Image(systemName: "terminal") }
-                    .menuIndicator(.hidden)
-                    .fixedSize()
-                    .disabled(store.editingKey || store.chat == nil)
-                    .help("Open Chat in OpenCode")
-                    .accessibilityLabel("Open Chat in OpenCode")
-                Menu {
-                    Button("DeepSeek API Key") {
-                        store.keyDraft = ""
-                        store.keyError = nil
-                        store.editingKey = true
-                    }
-                    Button("Keyboard Shortcut…", action: settings)
-                    Button("Open Workspace", action: Workspace.open)
-                    Button(SMAppService.mainApp.status == .enabled ? "✓ Open at Login" : "Open at Login…") {
-                        let service = SMAppService.mainApp
-                        do {
-                            switch service.status {
-                            case .enabled: try service.unregister()
-                            case .requiresApproval: SMAppService.openSystemSettingsLoginItems()
-                            default: try service.register()
-                            }
-                            if service.status == .requiresApproval { SMAppService.openSystemSettingsLoginItems() }
-                        } catch { NSApp.presentError(error) }
-                    }
-                    Divider()
-                    Button("Quit SpaceDS") { NSApp.terminate(nil) }
-                } label: { Image(systemName: "ellipsis.circle") }
-                    .menuIndicator(.hidden)
-                    .fixedSize()
-                    .accessibilityLabel("Settings")
+                Spacer(minLength: 0)
+                toolbarActions
             }
-            .buttonStyle(.borderless)
-            .font(.system(size: 13, weight: .medium))
             .padding(.horizontal, 18)
-            .frame(height: 43)
-            .overlay(alignment: .bottom) {
-                Rectangle().fill(hairline).frame(height: 1)
-            }
-            .padding(.top, 10)
+            .padding(.top, 16)
+            .padding(.bottom, 10)
             if let error = store.storageError {
                 Text(error).font(.caption).foregroundStyle(.red).padding(6)
             }
             if store.editingKey {
                 Spacer()
-                VStack(alignment: .leading, spacing: 12) {
-                    Text("DeepSeek API Key").font(.title2.weight(.semibold))
-                    SecureField("Enter API key", text: $store.keyDraft)
-                        .focused($focus)
-                        .onSubmit(saveKey)
-                    if let error = store.keyError {
-                        Text(error).font(.caption).foregroundStyle(.red)
-                    }
-                    HStack {
-                        if store.key != nil {
-                            Button("Cancel") { store.editingKey = false; store.keyDraft = "" }
-                                .disabled(store.savingKey)
-                        }
-                        Spacer()
-                        if store.savingKey { ProgressView().controlSize(.small) }
-                        Button("Save", action: saveKey)
-                            .disabled(store.keyDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || store.savingKey)
-                    }
-                }
-                .frame(maxWidth: 330)
+                keyEditor
                 Spacer()
-            } else {
-                if let chat = store.chat {
-                    Transcript(chat: chat, live: store.live[chat.id])
-                    if let error = store.errors[chat.id] {
-                        Text(error).font(.caption).foregroundStyle(.red).textSelection(.enabled).padding(6)
-                    }
-                    if let last = chat.turns.last, last.answer == nil, store.live[chat.id] == nil {
-                        HStack {
-                            Button("Retry Request", action: store.retry)
-                            Button("Edit and Reattach", action: store.editFailedMessage)
-                        }.padding(6)
-                    }
-                } else {
-                    Spacer()
-                    VStack(spacing: 14) {
-                        Image(systemName: "sparkle")
-                            .font(.system(size: 30, weight: .medium))
-                            .foregroundStyle(blue)
-                            .accessibilityHidden(true)
-                        Text("SpaceDS")
-                            .font(.system(size: 37, weight: .semibold, design: .monospaced))
-                            .tracking(-2)
-                    }
-                    .frame(maxWidth: .infinity)
-                    Spacer()
+            } else if store.showingShortcuts {
+                ShortcutList(summary: shortcut) {
+                    editShortcut()
+                } done: {
+                    store.showingShortcuts = false
                 }
-                VStack(alignment: .leading, spacing: 10) {
+            } else {
+                conversation
+                VStack(alignment: .leading, spacing: 9) {
                     modePicker
                     attachmentControls
                     composer
                 }
-                .padding(11)
-                .background(.regularMaterial, in: RoundedRectangle(cornerRadius: 18))
-                .overlay {
-                    RoundedRectangle(cornerRadius: 18).strokeBorder(focus ? blue.opacity(0.45) : hairline)
-                        .allowsHitTesting(false)
-                }
-                .padding(.horizontal, 16)
-                .padding(.bottom, 15)
+                .padding(10)
+                .glassEffect(in: .rect(cornerRadius: 22))
+                .padding(.horizontal, 18)
+                .padding(.bottom, 16)
             }
         }
-        .background(surface.opacity(0.94))
-        .ignoresSafeArea(.container, edges: .top)
-        .tint(blue)
-        .onAppear { focus = true }
-        .onChange(of: focus, initial: true) { _, focused in store.composerFocused = focused }
-        .onChange(of: store.draftID) { _, _ in focus = true }
-        .onChange(of: store.editingKey) { _, _ in focus = true }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .modifier(PanelGlass(responding: responding, freshOpening: presentation.freshOpening,
+                             presented: presentation.isVisible))
+        .onAppear(perform: focusInput)
+        .onChange(of: focus, initial: true) { _, value in store.composerFocused = value == .composer }
+        .onChange(of: store.draftID) { _, _ in focusInput() }
+        .onChange(of: store.editingKey) { _, _ in
+            // The outgoing field relinquishes focus as SwiftUI replaces the editor.
+            DispatchQueue.main.async { focusInput() }
+        }
+        .onChange(of: store.showingShortcuts) { _, shown in
+            if shown { focus = nil } else { focusInput() }
+        }
         .onReceive(NotificationCenter.default.publisher(for: NSWindow.didBecomeKeyNotification)) { _ in
-            focus = true
+            focusInput()
+        }
+    }
+
+    private var toolbarActions: some View {
+        HStack(spacing: 2) {
+            if !store.editingKey {
+                Button { store.move(-1) } label: { Label("Previous Chat", systemImage: "chevron.left") }
+                    .disabled(store.chats.isEmpty || store.selected == store.chats.first?.id)
+                    .help("Previous Chat (⌥ ←)")
+                Button { store.move(1) } label: { Label("Next Chat", systemImage: "chevron.right") }
+                    .disabled(store.selected == nil)
+                    .help("Next Chat (⌥ →)")
+                Button(action: store.newChat) { Label("New Chat", systemImage: "square.and.pencil") }
+                    .help("New Chat (⌘ N)")
+                Button { open(.openCode) } label: { Label("Open Chat in OpenCode", systemImage: "terminal") }
+                    .popover(isPresented: menuShown(.openCode), arrowEdge: .bottom) {
+                        OpenCodeMenu(title: openCodeTitle, accent: accent) {
+                            store.openCurrentInOpenCode()
+                            hover.openMenu = nil
+                            hover.lastClosed = nil
+                        } edit: {
+                            store.editCurrentApp()
+                            hover.openMenu = nil
+                            hover.lastClosed = nil
+                        }
+                    }
+                    .help("Open Chat in OpenCode")
+            }
+            Button { open(.settings) } label: { Label("Settings", systemImage: "ellipsis") }
+                .popover(isPresented: menuShown(.settings), arrowEdge: .bottom) {
+                    SettingsMenu(loginEnabled: SMAppService.mainApp.status == .enabled, accent: accent) {
+                        dismissMenu {
+                            store.keyDraft = ""
+                            store.keyError = nil
+                            store.editingKey = true
+                        }
+                    } shortcut: {
+                        dismissMenu { shortcuts() }
+                    } workspace: {
+                        dismissMenu { Workspace.open() }
+                    } login: {
+                        dismissMenu {
+                            let service = SMAppService.mainApp
+                            do {
+                                switch service.status {
+                                case .enabled: try service.unregister()
+                                case .requiresApproval: SMAppService.openSystemSettingsLoginItems()
+                                default: try service.register()
+                                }
+                                if service.status == .requiresApproval { SMAppService.openSystemSettingsLoginItems() }
+                            } catch { NSApp.presentError(error) }
+                        }
+                    } quit: {
+                        NSApp.terminate(nil)
+                    }
+                }
+                .help("Settings")
+        }
+        .labelStyle(.iconOnly)
+        .buttonStyle(PanelIconButtonStyle())
+        .padding(3)
+        .glassEffect()
+    }
+
+    private var keyEditor: some View {
+        VStack(spacing: 22) {
+            SpaceDSEmblem()
+            VStack(alignment: .leading, spacing: 12) {
+                Text("DeepSeek API Key").font(.title2.weight(.semibold))
+                SecureField("Enter API key", text: $store.keyDraft)
+                    .textFieldStyle(.roundedBorder)
+                    .controlSize(.large)
+                    .focused($focus, equals: .key)
+                    .onSubmit(saveKey)
+                if let error = store.keyError {
+                    Text(error).font(.caption).foregroundStyle(.red)
+                }
+                HStack {
+                    if store.key != nil {
+                        Button("Cancel") { store.editingKey = false; store.keyDraft = "" }
+                            .buttonStyle(.glass)
+                            .disabled(store.savingKey)
+                    }
+                    Spacer()
+                    if store.savingKey { ProgressView().controlSize(.small) }
+                    Button("Save", action: saveKey)
+                        .buttonStyle(.glassProminent)
+                        .disabled(store.keyDraft.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty || store.savingKey)
+                }
+            }
+            .padding(20)
+            .frame(maxWidth: 350)
+            .glassEffect(in: .rect(cornerRadius: 22))
+        }
+        .padding(.horizontal, 16)
+    }
+
+    @ViewBuilder private var conversation: some View {
+        let chat = store.chat ?? Chat(id: store.draftID)
+        let isEmpty = chat.turns.isEmpty
+        ZStack {
+            Transcript(chat: chat, live: store.live[chat.id], sentTurn: store.sentTurn)
+                .allowsHitTesting(!isEmpty)
+                .accessibilityHidden(isEmpty)
+            if isEmpty {
+                VStack(spacing: 17) {
+                    SpaceDSEmblem()
+                    Text("SpaceDS")
+                        .font(.system(size: 32, weight: .semibold))
+                        .tracking(-1.3)
+                }
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity)
+        if !isEmpty {
+            if let error = store.errors[chat.id] {
+                Text(error).font(.caption).foregroundStyle(.red).textSelection(.enabled).padding(6)
+            }
+            if let last = chat.turns.last, last.answer == nil, store.live[chat.id] == nil {
+                HStack(spacing: 8) {
+                    Button("Retry Request", action: store.retry)
+                    Button("Edit and Reattach", action: store.editFailedMessage)
+                }
+                .buttonStyle(.glass)
+                .padding(6)
+            }
         }
     }
 
     private var modePicker: some View {
-        ScrollView(.horizontal, showsIndicators: false) {
+        ScrollView(.horizontal) {
             HStack(spacing: 6) {
                 ForEach(Array(PromptMode.allCases.enumerated()), id: \.element) { index, mode in
                     let selected = store.modes[store.draftID] == mode
                     Button {
                         store.modes[store.draftID] = selected ? nil : mode
-                        focus = true
+                        focus = .composer
                     } label: {
                         HStack(spacing: 5) {
                             Text("⌘\(index + 1)")
-                                .font(.system(size: 10, weight: .semibold, design: .rounded))
-                                .foregroundStyle(selected ? blue.opacity(0.7) : Color.secondary.opacity(0.6))
+                                .font(.system(size: 11, weight: .semibold, design: .rounded))
+                                .foregroundStyle(.secondary)
                             Image(systemName: mode.symbol)
                             Text(mode.rawValue)
                         }
-                        .font(.system(size: 11, weight: .semibold))
-                        .foregroundStyle(selected ? blue : Color.secondary)
-                        .padding(.horizontal, 9)
-                        .padding(.vertical, 5)
-                        .background(selected ? blue.opacity(0.15) : Color.primary.opacity(0.045), in: Capsule())
+                        .font(.system(size: 12, weight: .semibold))
                     }
-                    .buttonStyle(.plain)
+                    .buttonStyle(PanelChipStyle(selected: selected))
                     .help("\(mode.rawValue) (⌘\(index + 1))")
                     .accessibilityAddTraits(selected ? .isSelected : [])
                 }
             }
         }
         .scrollIndicators(.hidden)
-        .frame(height: 27)
+        .defaultScrollAnchor(.center, for: .alignment)
+        .padding(.horizontal, 2)
     }
 
     @ViewBuilder private var attachmentControls: some View {
@@ -745,7 +843,7 @@ private struct ChatView: View {
                     .lineLimit(1).help(folder)
                 Spacer()
                 Button("Change", action: store.chooseFileFolder)
-                Button("Remove") { store.setFileFolder(nil) }
+                Button("Remove", action: store.unlinkFolder)
             }.font(.caption)
         }
         if !store.attachments.isEmpty {
@@ -774,40 +872,53 @@ private struct ChatView: View {
     }
 
     private var composer: some View {
-        HStack(alignment: .bottom, spacing: 9) {
+        HStack(alignment: .bottom, spacing: 3) {
             Button(action: store.chooseAttachments) { Image(systemName: "paperclip") }
-                .buttonStyle(.plain)
-                .padding(.vertical, 7)
-                .help("Attach Files")
-                .accessibilityLabel("Attach Files")
+                .buttonStyle(PanelIconButtonStyle())
+                .help("Attach Files or Folder")
+                .accessibilityLabel("Attach Files or Folder")
             TextField(placeholder, text: Binding(
                 get: { store.drafts[store.draftID] ?? "" },
                 set: { store.drafts[store.draftID] = $0 }
             ), axis: .vertical)
             .textFieldStyle(.plain)
             .lineLimit(1...5)
-            .focused($focus)
+            .focused($focus, equals: .composer)
             .onKeyPress(keys: [.return]) { press in
                 guard press.modifiers.isEmpty else { return .ignored }
                 store.send()
                 return .handled
             }
             .font(.system(size: 15))
-            .padding(.vertical, 7)
-            .padding(.leading, 3)
+            .padding(.vertical, 10)
+
             Button(action: store.send) {
-                Image(systemName: "arrow.up")
-                    .font(.system(size: 14, weight: .semibold))
-                    .foregroundStyle(colorScheme == .dark ? Color(red: 0.09, green: 0.14, blue: 0.28) : .white)
-                    .frame(width: 32, height: 32)
-                    .background(blue, in: RoundedRectangle(cornerRadius: 9))
+                Image(systemName: "return")
+                    .font(.system(size: 12.5, weight: .semibold))
             }
-            .buttonStyle(.plain)
+            .buttonStyle(PanelSendStyle(enabled: canSend, accent: accent))
+            .help("Send (↵)")
             .accessibilityLabel("Send")
-            .disabled(store.live[store.draftID] != nil
-                || (store.drafts[store.draftID] ?? "").trimmingCharacters(in: .whitespacesAndNewlines).isEmpty && store.attachments.isEmpty
-                || (store.chat?.turns.last.map { $0.answer == nil } ?? false))
+            .disabled(!canSend)
+            .padding(.bottom, 5)
+            .padding(.trailing, 1)
         }
+        .padding(.leading, 5)
+        .padding(.trailing, 5)
+        .padding(.vertical, 3)
+        .background {
+            PanelInsetSurface(shape: RoundedRectangle(cornerRadius: 16, style: .continuous))
+        }
+    }
+
+    private var canSend: Bool {
+        let draft = store.drafts[store.draftID, default: ""].trimmingCharacters(in: .whitespacesAndNewlines)
+        return !responding && (!draft.isEmpty || !store.attachments.isEmpty)
+            && (store.chat?.turns.last.map { $0.answer != nil } ?? true)
+    }
+
+    private func focusInput() {
+        focus = store.editingKey ? .key : .composer
     }
 
     private func saveKey() {
@@ -823,7 +934,6 @@ private struct ModelMenu: View {
     let models: [DeepSeekModel]
     let selected: String
     let accent: Color
-    let surface: Color
     let choose: (String) -> Void
 
     @ObservedObject private var hover = MenuRowHover()
@@ -866,7 +976,6 @@ private struct ModelMenu: View {
         }
         .padding(6)
         .frame(width: 292)
-        .background(surface)
     }
 
     private func detail(_ model: DeepSeekModel) -> String {
@@ -881,7 +990,6 @@ private struct EffortMenu: View {
     let efforts: [String]
     let selected: String
     let accent: Color
-    let surface: Color
     let choose: (String) -> Void
 
     @ObservedObject private var hover = MenuRowHover()
@@ -919,7 +1027,239 @@ private struct EffortMenu: View {
         }
         .padding(6)
         .frame(width: 190)
-        .background(surface)
+    }
+}
+
+private struct OpenCodeMenu: View {
+    let title: String
+    let accent: Color
+    let open: () -> Void
+    let edit: () -> Void
+
+    @ObservedObject private var hover = MenuRowHover()
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 2) {
+            Text("OpenCode")
+                .font(.system(size: 13, weight: .semibold))
+                .foregroundStyle(.primary)
+                .padding(.horizontal, 8)
+                .padding(.top, 5)
+                .padding(.bottom, 3)
+            row(title, symbol: "terminal", id: "open", action: open)
+            row("Edit SpaceDS", symbol: "hammer", id: "edit", action: edit)
+        }
+        .padding(6)
+        .frame(width: 232)
+    }
+
+    private func row(_ title: String, symbol: String, id: String,
+                     action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            HStack(spacing: 8) {
+                Image(systemName: symbol)
+                    .font(.system(size: 11, weight: .medium))
+                    .foregroundStyle(accent)
+                    .frame(width: 16)
+                Text(title)
+                    .font(.system(size: 13, weight: .medium))
+                    .foregroundStyle(.primary)
+                Spacer(minLength: 8)
+            }
+            .padding(.horizontal, 8)
+            .padding(.vertical, 6)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(id == hover.id ? accent.opacity(0.10) : Color.clear,
+                        in: RoundedRectangle(cornerRadius: 6, style: .continuous))
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .onHover { inside in
+            if inside { hover.id = id }
+            else if hover.id == id { hover.id = nil }
+        }
+    }
+}
+
+private struct SettingsMenu: View {
+    let loginEnabled: Bool
+    let accent: Color
+    let apiKey: () -> Void
+    let shortcut: () -> Void
+    let workspace: () -> Void
+    let login: () -> Void
+    let quit: () -> Void
+
+    @ObservedObject private var hover = MenuRowHover()
+
+    var body: some View {
+        VStack(spacing: 2) {
+            row("DeepSeek API Key", id: "key", action: apiKey)
+            row("Keyboard Shortcuts…", id: "shortcut", action: shortcut)
+            row("Open Workspace", id: "workspace", action: workspace)
+            row(loginEnabled ? "Open at Login" : "Open at Login…", id: "login",
+                checked: loginEnabled, action: login)
+            Rectangle()
+                .fill(Color.primary.opacity(0.10))
+                .frame(height: 1)
+                .padding(.horizontal, 8)
+                .padding(.vertical, 4)
+            row("Quit SpaceDS", id: "quit", action: quit)
+        }
+        .padding(6)
+        .frame(width: 208)
+    }
+
+    private func row(_ title: String, id: String, checked: Bool = false,
+                     action: @escaping () -> Void) -> some View {
+        Button(action: action) {
+            HStack(spacing: 8) {
+                Image(systemName: "checkmark")
+                    .font(.system(size: 10, weight: .semibold))
+                    .foregroundStyle(accent)
+                    .frame(width: 12)
+                    .opacity(checked ? 1 : 0)
+                Text(title)
+                    .font(.system(size: 13, weight: .medium))
+                    .foregroundStyle(.primary)
+                Spacer(minLength: 12)
+            }
+            .padding(.horizontal, 8)
+            .padding(.vertical, 6)
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .background(id == hover.id ? accent.opacity(0.10) : Color.clear,
+                        in: RoundedRectangle(cornerRadius: 6, style: .continuous))
+            .contentShape(Rectangle())
+        }
+        .buttonStyle(.plain)
+        .onHover { inside in
+            if inside { hover.id = id }
+            else if hover.id == id { hover.id = nil }
+        }
+    }
+}
+
+private final class ShortcutSummary: ObservableObject {
+    @Published var modifiers: UInt32
+
+    init(_ modifiers: UInt32) { self.modifiers = modifiers }
+}
+
+private struct ShortcutList: View {
+    @ObservedObject var summary: ShortcutSummary
+    let change: () -> Void
+    let done: () -> Void
+
+    var body: some View {
+        VStack(spacing: 0) {
+            HStack(spacing: 10) {
+                Text("Keyboard Shortcuts")
+                    .font(.system(size: 15, weight: .semibold))
+                Spacer(minLength: 0)
+                Button("Done", action: done)
+                    .buttonStyle(.glass)
+                    .controlSize(.small)
+            }
+            .padding(.horizontal, 20)
+            .padding(.top, 2)
+            .padding(.bottom, 10)
+            ScrollView {
+                VStack(alignment: .leading, spacing: 14) {
+                    section("Global") {
+                        editableRow("Show or hide SpaceDS")
+                    }
+                    section("Chat") {
+                        row("New chat", keys: ["⌘", "N"])
+                        row("New chat linked to the Finder folder", keys: ["⇧", "⌥", "Space"])
+                        row("Previous chat", keys: ["⌥", "←"])
+                        row("Next chat", keys: ["⌥", "→"])
+                        row("Hide the panel", keys: ["Esc"])
+                    }
+                    section("Reasoning") {
+                        row("Increase reasoning effort", keys: ["⌥", "↑"])
+                        row("Decrease reasoning effort", keys: ["⌥", "↓"])
+                    }
+                    section("Modes") {
+                        row("Style", keys: ["⌘", "1"])
+                        row("Translate", keys: ["⌘", "2"])
+                        row("Explain", keys: ["⌘", "3"])
+                        row("Search", keys: ["⌘", "4"])
+                    }
+                    section("Composer") {
+                        row("Send", keys: ["↵"])
+                        row("Insert a line break", keys: ["⇧", "↵"])
+                        row("Paste text or attach an image", keys: ["⌘", "V"])
+                        row("Generate another answer", keys: ["⌘", "R"])
+                    }
+                    Text("Only the panel shortcut can be changed.")
+                        .font(.system(size: 11))
+                        .foregroundStyle(.secondary)
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+                .padding(.horizontal, 20)
+                .padding(.bottom, 16)
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+    }
+
+    @ViewBuilder
+    private func section<Content: View>(
+        _ title: String, @ViewBuilder content: () -> Content
+    ) -> some View {
+        VStack(alignment: .leading, spacing: 7) {
+            Text(title.uppercased())
+                .font(.system(size: 10, weight: .semibold))
+                .tracking(0.7)
+                .foregroundStyle(.secondary)
+            content()
+        }
+    }
+
+    private func row(_ title: String, keys: [String]) -> some View {
+        HStack(spacing: 10) {
+            Text(title)
+                .font(.system(size: 12.5))
+            Spacer(minLength: 12)
+            KeyCaps(keys: keys)
+        }
+    }
+
+    private func editableRow(_ title: String) -> some View {
+        HStack(spacing: 10) {
+            Text(title)
+                .font(.system(size: 12.5))
+            Spacer(minLength: 12)
+            KeyCap(text: shortcutLabel(summary.modifiers))
+            Button("Change…", action: change)
+                .buttonStyle(.bordered)
+                .controlSize(.small)
+        }
+    }
+}
+
+private struct KeyCaps: View {
+    let keys: [String]
+
+    var body: some View {
+        HStack(spacing: 3) {
+            ForEach(keys, id: \.self) { KeyCap(text: $0) }
+        }
+    }
+}
+
+private struct KeyCap: View {
+    let text: String
+
+    var body: some View {
+        Text(text)
+            .font(.system(size: 11, weight: .medium, design: .rounded))
+            .foregroundStyle(.secondary)
+            .frame(minWidth: 18)
+            .padding(.horizontal, 5)
+            .padding(.vertical, 2.5)
+            .background(Color.primary.opacity(0.07),
+                        in: RoundedRectangle(cornerRadius: 6, style: .continuous))
     }
 }
 
