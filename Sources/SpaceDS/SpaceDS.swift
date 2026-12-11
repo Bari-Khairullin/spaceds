@@ -28,9 +28,35 @@ private final class ChatPanel: NSPanel {
     override var canBecomeKey: Bool { true }
 }
 
+private enum PanelAppearance: String, CaseIterable {
+    case system, light, dark
+
+    static let defaultsKey = "panelAppearance"
+    var title: String { rawValue.capitalized }
+
+    var symbol: String {
+        switch self {
+        case .system: return "circle.lefthalf.filled"
+        case .light: return "sun.max"
+        case .dark: return "moon"
+        }
+    }
+
+    var appKitAppearance: NSAppearance? {
+        switch self {
+        case .system: return nil
+        case .light: return NSAppearance(named: .aqua)
+        case .dark: return NSAppearance(named: .darkAqua)
+        }
+    }
+}
+
 private final class PanelPresentation: ObservableObject {
     @Published var freshOpening: TimeInterval?
     @Published var isVisible = false
+    @Published var appearance = PanelAppearance(
+        rawValue: UserDefaults.standard.string(forKey: PanelAppearance.defaultsKey) ?? ""
+    ) ?? .system
 }
 
 @MainActor
@@ -50,6 +76,7 @@ private final class AppController: NSObject, NSApplicationDelegate, NSWindowDele
     private let shortcutSummary = ShortcutSummary(UInt32(optionKey))
     private var isHiding = false
     private var animationGeneration = 0
+    private var lastWelcome: TimeInterval = 0
 
     private static let showDuration: TimeInterval = 0.23
     private static let hideDuration: TimeInterval = 0.16
@@ -70,6 +97,12 @@ private final class AppController: NSObject, NSApplicationDelegate, NSWindowDele
         NSWorkspace.shared.accessibilityDisplayShouldReduceMotion
     }
 
+    private func chooseAppearance(_ choice: PanelAppearance) {
+        presentation.appearance = choice
+        panel.appearance = choice.appKitAppearance
+        UserDefaults.standard.set(choice.rawValue, forKey: PanelAppearance.defaultsKey)
+    }
+
     func applicationDidFinishLaunching(_ notification: Notification) {
         installEditMenu()
         panel = ChatPanel(
@@ -78,6 +111,7 @@ private final class AppController: NSObject, NSApplicationDelegate, NSWindowDele
             backing: .buffered, defer: false
         )
         panel.title = "SpaceDS"
+        panel.appearance = presentation.appearance.appKitAppearance
         panel.isOpaque = false
         panel.backgroundColor = .clear
         panel.hasShadow = true
@@ -89,9 +123,12 @@ private final class AppController: NSObject, NSApplicationDelegate, NSWindowDele
         panel.delegate = self
         let chat = ChatView(store: store, presentation: presentation, shortcut: shortcutSummary,
                             shortcuts: { [weak self] in self?.showShortcuts() },
-                            editShortcut: { [weak self] in self?.chooseShortcut() })
+                            editShortcut: { [weak self] in self?.chooseShortcut() },
+                            announceOpened: { [weak self] in self?.announceCleanOpening() },
+                            chooseAppearance: { [weak self] in self?.chooseAppearance($0) })
         if let screenshotOutput {
             presentation.isVisible = true
+            store.modes[store.draftID] = nil
             ReadmeScreenshot.capture(panel: panel, content: chat, to: screenshotOutput)
             return
         }
@@ -210,8 +247,10 @@ private final class AppController: NSObject, NSApplicationDelegate, NSWindowDele
     @objc private func openFromMenu() { show() }
 
     @objc private func newFromMenu() {
+        let wasVisible = panel.isVisible
         store.newChat()
         show(startFreshIfIdle: false)
+        if wasVisible { announceCleanOpening() }
     }
 
     @objc private func openWorkspaceFromMenu() { Workspace.open() }
@@ -286,8 +325,10 @@ private final class AppController: NSObject, NSApplicationDelegate, NSWindowDele
             end tell
             """)
         let path = script?.executeAndReturnError(&error).stringValue
+        let wasVisible = panel.isVisible
         store.newChat()
         show(startFreshIfIdle: false)
+        if wasVisible { announceCleanOpening() }
         if error == nil, let path, !path.isEmpty {
             let url = URL(fileURLWithPath: path)
             if let values = try? url.resourceValues(forKeys: [.isDirectoryKey, .volumeIsLocalKey]),
@@ -345,6 +386,17 @@ private final class AppController: NSObject, NSApplicationDelegate, NSWindowDele
         else { hide() }
     }
 
+    /// Plays the welcome sweep whenever the panel presents a clean chat.
+    private func announceCleanOpening(force: Bool = false) {
+        let now = ProcessInfo.processInfo.systemUptime
+        guard !store.editingKey, store.chat?.turns.isEmpty != false,
+              store.drafts[store.draftID, default: ""].isEmpty,
+              store.attachments.isEmpty else { return }
+        guard force || now - lastWelcome > 0.2 else { return }
+        lastWelcome = now
+        presentation.freshOpening = now
+    }
+
     private func show(startFreshIfIdle: Bool = true) {
         let needsFrame = !panel.isVisible || !panel.isKeyWindow
         let wasHiding = isHiding
@@ -381,7 +433,7 @@ private final class AppController: NSObject, NSApplicationDelegate, NSWindowDele
         }
         if !store.editingKey, store.chat?.turns.isEmpty != false,
            store.drafts[store.draftID, default: ""].isEmpty, store.attachments.isEmpty {
-            presentation.freshOpening = ProcessInfo.processInfo.systemUptime
+            announceCleanOpening(force: true)
         }
         panel.makeKeyAndOrderFront(nil)
         NSAnimationContext.runAnimationGroup { context in
@@ -484,12 +536,23 @@ private func shortcutLabel(_ flags: UInt32) -> String {
     return keys.joined(separator: " ")
 }
 
+private struct ModeBounds: PreferenceKey {
+    static let defaultValue: [PromptMode: Anchor<CGRect>] = [:]
+
+    static func reduce(value: inout [PromptMode: Anchor<CGRect>],
+                       nextValue: () -> [PromptMode: Anchor<CGRect>]) {
+        value.merge(nextValue()) { _, latest in latest }
+    }
+}
+
 private struct ChatView: View {
     @ObservedObject var store: ChatStore
     @ObservedObject var presentation: PanelPresentation
     @ObservedObject var shortcut: ShortcutSummary
     let shortcuts: () -> Void
     let editShortcut: () -> Void
+    let announceOpened: () -> Void
+    let chooseAppearance: (PanelAppearance) -> Void
 
     private enum Input: Hashable { case composer, key }
 
@@ -497,6 +560,8 @@ private struct ChatView: View {
     @Environment(\.colorSchemeContrast) private var contrast
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
     @StateObject private var hover = HeaderHover()
+    @StateObject private var messageTransfer = MessageTransfer()
+    private static let panelSpace = "chatPanel"
 
     private let accent = Color.accentColor
     private var hairline: Color { Color.primary.opacity(contrast == .increased ? 0.42 : 0.11) }
@@ -569,7 +634,6 @@ private struct ChatView: View {
                                         .accessibilityHidden(true)
                                 }
                                 Text(store.model.displayName)
-                                    .font(.system(size: 13.5, weight: .semibold))
                                     .foregroundStyle(.primary)
                                     .lineLimit(1)
                                 Image(systemName: "chevron.down")
@@ -597,12 +661,16 @@ private struct ChatView: View {
                         Button {
                             open(.effort)
                         } label: {
-                            HStack(spacing: 4) {
-                                Text(effortName(store.effort))
-                                    .font(.system(size: 11.5, weight: .semibold))
-                                    .foregroundStyle(.primary)
+                            HStack(spacing: 5) {
+                                ZStack {
+                                    ForEach(store.efforts, id: \.self) { level in
+                                        Text(effortName(level)).hidden()
+                                    }
+                                    Text(effortName(store.effort))
+                                }
+                                .foregroundStyle(.primary)
                                 Image(systemName: "chevron.down")
-                                    .font(.system(size: 7, weight: .semibold))
+                                    .font(.system(size: 8, weight: .semibold))
                                     .foregroundStyle(Color.secondary.opacity(hover.effort ? 1 : 0.7))
                             }
                             .padding(.vertical, 5)
@@ -621,6 +689,7 @@ private struct ChatView: View {
                         .help("Reasoning Effort")
                         .accessibilityLabel("Reasoning effort: \(effortName(store.effort))")
                     }
+                    .font(.system(size: 13.5, weight: .semibold))
                     .animation(reduceMotion ? nil : .easeOut(duration: 0.12), value: hover.model)
                     .animation(reduceMotion ? nil : .easeOut(duration: 0.12), value: hover.effort)
                     .padding(.horizontal, 12)
@@ -657,24 +726,47 @@ private struct ChatView: View {
                     attachmentControls
                     composer
                 }
-                .padding(10)
-                .glassEffect(in: .rect(cornerRadius: 22))
+                .padding(ComposerGeometry.padding)
+                .glassEffect(in: .rect(cornerRadius: ComposerGeometry.outerRadius))
                 .padding(.horizontal, 18)
                 .padding(.bottom, 16)
             }
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
+        .overlay {
+            if let draft = messageTransfer.draft {
+                MessageTransferView(draft: draft, destination: messageTransfer.destination,
+                                    opacity: messageTransfer.opacity)
+            }
+        }
+        .coordinateSpace(name: Self.panelSpace)
         .modifier(PanelGlass(responding: responding, freshOpening: presentation.freshOpening,
                              presented: presentation.isVisible))
         .onAppear(perform: focusInput)
         .onChange(of: focus, initial: true) { _, value in store.composerFocused = value == .composer }
         .onChange(of: store.draftID) { _, _ in focusInput() }
+        .onChange(of: store.selected) { _, _ in
+            if messageTransfer.draft?.id != store.chat?.turns.last?.id { messageTransfer.cancel() }
+            DispatchQueue.main.async { announceOpened() }
+        }
         .onChange(of: store.editingKey) { _, _ in
+            messageTransfer.cancel()
             // The outgoing field relinquishes focus as SwiftUI replaces the editor.
             DispatchQueue.main.async { focusInput() }
         }
         .onChange(of: store.showingShortcuts) { _, shown in
-            if shown { focus = nil } else { focusInput() }
+            if shown {
+                messageTransfer.cancel()
+                focus = nil
+            } else {
+                focusInput()
+            }
+        }
+        .onChange(of: presentation.isVisible) { _, visible in
+            if !visible { messageTransfer.cancel() }
+        }
+        .onChange(of: reduceMotion) { _, reduced in
+            if reduced { messageTransfer.cancel() }
         }
         .onReceive(NotificationCenter.default.publisher(for: NSWindow.didBecomeKeyNotification)) { _ in
             focusInput()
@@ -690,7 +782,7 @@ private struct ChatView: View {
                 Button { store.move(1) } label: { Label("Next Chat", systemImage: "chevron.right") }
                     .disabled(store.selected == nil)
                     .help("Next Chat (⌥ →)")
-                Button(action: store.newChat) { Label("New Chat", systemImage: "square.and.pencil") }
+                Button { store.newChat(); announceOpened() } label: { Label("New Chat", systemImage: "square.and.pencil") }
                     .help("New Chat (⌘ N)")
                 Button { open(.openCode) } label: { Label("Open Chat in OpenCode", systemImage: "terminal") }
                     .popover(isPresented: menuShown(.openCode), arrowEdge: .bottom) {
@@ -708,7 +800,8 @@ private struct ChatView: View {
             }
             Button { open(.settings) } label: { Label("Settings", systemImage: "ellipsis") }
                 .popover(isPresented: menuShown(.settings), arrowEdge: .bottom) {
-                    SettingsMenu(loginEnabled: SMAppService.mainApp.status == .enabled, accent: accent) {
+                    SettingsMenu(loginEnabled: SMAppService.mainApp.status == .enabled,
+                                 appearance: presentation.appearance, accent: accent) {
                         dismissMenu {
                             store.keyDraft = ""
                             store.keyError = nil
@@ -730,6 +823,8 @@ private struct ChatView: View {
                                 if service.status == .requiresApproval { SMAppService.openSystemSettingsLoginItems() }
                             } catch { NSApp.presentError(error) }
                         }
+                    } chooseAppearance: { choice in
+                        dismissMenu { chooseAppearance(choice) }
                     } quit: {
                         NSApp.terminate(nil)
                     }
@@ -779,17 +874,28 @@ private struct ChatView: View {
         let chat = store.chat ?? Chat(id: store.draftID)
         let isEmpty = chat.turns.isEmpty
         ZStack {
-            Transcript(chat: chat, live: store.live[chat.id], sentTurn: store.sentTurn)
+            Transcript(chat: chat, live: store.live[chat.id], sentTurn: store.sentTurn,
+                       transfer: messageTransfer, transferID: messageTransfer.draft?.id)
+                .onGeometryChange(for: CGRect.self) { geometry in
+                    geometry.frame(in: .named(Self.panelSpace))
+                } action: { messageTransfer.transcriptFrame = $0 }
+                .opacity(isEmpty ? 0 : 1)
+                .animation(reduceMotion ? nil : .easeOut(duration: 0.11), value: isEmpty)
                 .allowsHitTesting(!isEmpty)
                 .accessibilityHidden(isEmpty)
-            if isEmpty {
-                VStack(spacing: 17) {
-                    SpaceDSEmblem()
-                    Text("SpaceDS")
-                        .font(.system(size: 32, weight: .semibold))
-                        .tracking(-1.3)
-                }
+            FreshChatLight(opening: presentation.freshOpening)
+            VStack(spacing: 17) {
+                SpaceDSEmblem()
+                Text("SpaceDS")
+                    .font(.system(size: 32, weight: .semibold))
+                    .tracking(-1.3)
             }
+            .offset(y: !isEmpty && !reduceMotion ? 6 : 0)
+            .opacity(isEmpty ? 1 : 0)
+            .animation(reduceMotion ? nil : (isEmpty ? .smooth(duration: 0.34).delay(0.11) :
+                .easeOut(duration: 0.10)), value: isEmpty)
+            .allowsHitTesting(false)
+            .accessibilityHidden(!isEmpty)
         }
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         if !isEmpty {
@@ -808,32 +914,57 @@ private struct ChatView: View {
     }
 
     private var modePicker: some View {
-        ScrollView(.horizontal) {
-            HStack(spacing: 6) {
-                ForEach(Array(PromptMode.allCases.enumerated()), id: \.element) { index, mode in
-                    let selected = store.modes[store.draftID] == mode
-                    Button {
-                        store.modes[store.draftID] = selected ? nil : mode
-                        focus = .composer
-                    } label: {
-                        HStack(spacing: 5) {
-                            Text("⌘\(index + 1)")
-                                .font(.system(size: 11, weight: .semibold, design: .rounded))
-                                .foregroundStyle(.secondary)
-                            Image(systemName: mode.symbol)
-                            Text(mode.rawValue)
-                        }
-                        .font(.system(size: 12, weight: .semibold))
+        ViewThatFits(in: .horizontal) {
+            modeTrack(expanded: true)
+            ScrollView(.horizontal) { modeTrack(expanded: false) }
+                .scrollIndicators(.hidden)
+        }
+    }
+
+    private func modeTrack(expanded: Bool) -> some View {
+        let selection = currentMode
+        let track = RoundedRectangle(cornerRadius: ComposerGeometry.trackRadius)
+        return HStack(spacing: 2) {
+            ForEach(Array(PromptMode.allCases.enumerated()), id: \.element) { index, mode in
+                let selected = selection == mode
+                Button {
+                    store.modes[store.draftID] = selected ? nil : mode
+                    focus = .composer
+                } label: {
+                    HStack(spacing: 5) {
+                        Text("⌘\(index + 1)")
+                            .font(.system(size: 11, weight: .semibold, design: .rounded))
+                            .foregroundStyle(.secondary)
+                        Image(systemName: mode.symbol)
+                        Text(mode.rawValue)
                     }
-                    .buttonStyle(PanelChipStyle(selected: selected))
-                    .help("\(mode.rawValue) (⌘\(index + 1))")
-                    .accessibilityAddTraits(selected ? .isSelected : [])
+                    .font(.system(size: 12, weight: .semibold))
+                    .fixedSize(horizontal: true, vertical: false)
+                    .padding(.horizontal, 8)
+                    .frame(maxWidth: expanded ? .infinity : nil, minHeight: 30)
                 }
+                .buttonStyle(PanelChipStyle(selected: selected))
+                .help("\(mode.rawValue) (⌘\(index + 1))")
+                .accessibilityAddTraits(selected ? .isSelected : [])
+                .anchorPreference(key: ModeBounds.self, value: .bounds) { [mode: $0] }
             }
         }
-        .scrollIndicators(.hidden)
-        .defaultScrollAnchor(.center, for: .alignment)
-        .padding(.horizontal, 2)
+        .padding(4)
+        .backgroundPreferenceValue(ModeBounds.self) { bounds in
+            GeometryReader { geometry in
+                if let selection, let anchor = bounds[selection] {
+                    let frame = geometry[anchor]
+                    ModeSelectionGlass()
+                        .frame(width: frame.width, height: frame.height)
+                        .position(x: frame.midX, y: frame.midY)
+                        .transition(.opacity)
+                }
+            }
+            .allowsHitTesting(false)
+            .accessibilityHidden(true)
+        }
+        .background { PanelInsetSurface(shape: track) }
+        .animation(reduceMotion ? nil : .smooth(duration: 0.30), value: selection)
     }
 
     @ViewBuilder private var attachmentControls: some View {
@@ -844,7 +975,9 @@ private struct ChatView: View {
                 Spacer()
                 Button("Change", action: store.chooseFileFolder)
                 Button("Remove", action: store.unlinkFolder)
-            }.font(.caption)
+            }
+            .font(.caption)
+            .buttonStyle(.glass)
         }
         if !store.attachments.isEmpty {
             ScrollView(.horizontal, showsIndicators: false) {
@@ -872,12 +1005,13 @@ private struct ChatView: View {
     }
 
     private var composer: some View {
-        HStack(alignment: .bottom, spacing: 3) {
+        HStack(alignment: .center, spacing: 3) {
             Button(action: store.chooseAttachments) { Image(systemName: "paperclip") }
                 .buttonStyle(PanelIconButtonStyle())
                 .help("Attach Files or Folder")
                 .accessibilityLabel("Attach Files or Folder")
-            TextField(placeholder, text: Binding(
+            TextField(messageTransfer.draft != nil && messageTransfer.destination == nil ? "" : placeholder,
+                      text: Binding(
                 get: { store.drafts[store.draftID] ?? "" },
                 set: { store.drafts[store.draftID] = $0 }
             ), axis: .vertical)
@@ -886,28 +1020,27 @@ private struct ChatView: View {
             .focused($focus, equals: .composer)
             .onKeyPress(keys: [.return]) { press in
                 guard press.modifiers.isEmpty else { return .ignored }
-                store.send()
+                sendMessage()
                 return .handled
             }
             .font(.system(size: 15))
+            .onGeometryChange(for: CGRect.self) { geometry in
+                geometry.frame(in: .named(Self.panelSpace))
+            } action: { messageTransfer.fieldFrame = $0 }
             .padding(.vertical, 10)
 
-            Button(action: store.send) {
+            Button(action: sendMessage) {
                 Image(systemName: "return")
                     .font(.system(size: 12.5, weight: .semibold))
             }
-            .buttonStyle(PanelSendStyle(enabled: canSend, accent: accent))
+            .buttonStyle(PanelSendStyle(enabled: canSend, sentID: store.sentTurn?.id))
             .help("Send (↵)")
             .accessibilityLabel("Send")
             .disabled(!canSend)
-            .padding(.bottom, 5)
-            .padding(.trailing, 1)
         }
-        .padding(.leading, 5)
-        .padding(.trailing, 5)
-        .padding(.vertical, 3)
+        .padding(4)
         .background {
-            PanelInsetSurface(shape: RoundedRectangle(cornerRadius: 16, style: .continuous))
+            PanelInsetSurface(shape: RoundedRectangle(cornerRadius: ComposerGeometry.trackRadius))
         }
     }
 
@@ -915,6 +1048,16 @@ private struct ChatView: View {
         let draft = store.drafts[store.draftID, default: ""].trimmingCharacters(in: .whitespacesAndNewlines)
         return !responding && (!draft.isEmpty || !store.attachments.isEmpty)
             && (store.chat?.turns.last.map { $0.answer != nil } ?? true)
+    }
+
+    private func sendMessage() {
+        let originalID = store.sentTurn?.id
+        let text = store.drafts[store.draftID, default: ""].trimmingCharacters(in: .whitespacesAndNewlines)
+        let origin = messageTransfer.fieldFrame
+        store.send()
+        if !reduceMotion, let id = store.sentTurn?.id, id != originalID {
+            messageTransfer.begin(id: id, text: text, from: origin)
+        }
     }
 
     private func focusInput() {
@@ -1083,46 +1226,68 @@ private struct OpenCodeMenu: View {
 
 private struct SettingsMenu: View {
     let loginEnabled: Bool
+    let appearance: PanelAppearance
     let accent: Color
     let apiKey: () -> Void
     let shortcut: () -> Void
     let workspace: () -> Void
     let login: () -> Void
+    let chooseAppearance: (PanelAppearance) -> Void
     let quit: () -> Void
 
     @ObservedObject private var hover = MenuRowHover()
 
     var body: some View {
         VStack(spacing: 2) {
-            row("DeepSeek API Key", id: "key", action: apiKey)
-            row("Keyboard Shortcuts…", id: "shortcut", action: shortcut)
-            row("Open Workspace", id: "workspace", action: workspace)
-            row(loginEnabled ? "Open at Login" : "Open at Login…", id: "login",
+            row("DeepSeek API Key", symbol: "key", id: "key", action: apiKey)
+            row("Keyboard Shortcuts…", symbol: "keyboard", id: "shortcut", action: shortcut)
+            row("Open Workspace", symbol: "folder", id: "workspace", action: workspace)
+            row(loginEnabled ? "Open at Login" : "Open at Login…", symbol: "arrow.right.to.line", id: "login",
                 checked: loginEnabled, action: login)
-            Rectangle()
-                .fill(Color.primary.opacity(0.10))
-                .frame(height: 1)
+            separator
+            Text("Appearance")
+                .font(.system(size: 11, weight: .semibold))
+                .foregroundStyle(.secondary)
+                .frame(maxWidth: .infinity, alignment: .leading)
                 .padding(.horizontal, 8)
-                .padding(.vertical, 4)
-            row("Quit SpaceDS", id: "quit", action: quit)
+                .padding(.bottom, 2)
+            ForEach(PanelAppearance.allCases, id: \.self) { choice in
+                row(choice.title, symbol: choice.symbol, id: choice.rawValue, checked: choice == appearance) {
+                    chooseAppearance(choice)
+                }
+            }
+            separator
+            row("Quit SpaceDS", symbol: "power", id: "quit", action: quit)
         }
         .padding(6)
         .frame(width: 208)
     }
 
-    private func row(_ title: String, id: String, checked: Bool = false,
+    private var separator: some View {
+        Rectangle()
+            .fill(Color.primary.opacity(0.10))
+            .frame(height: 1)
+            .padding(.horizontal, 8)
+            .padding(.vertical, 4)
+    }
+
+    private func row(_ title: String, symbol: String, id: String, checked: Bool = false,
                      action: @escaping () -> Void) -> some View {
         Button(action: action) {
             HStack(spacing: 8) {
-                Image(systemName: "checkmark")
-                    .font(.system(size: 10, weight: .semibold))
+                Image(systemName: symbol)
+                    .font(.system(size: 11, weight: .medium))
                     .foregroundStyle(accent)
-                    .frame(width: 12)
-                    .opacity(checked ? 1 : 0)
+                    .frame(width: 16)
                 Text(title)
                     .font(.system(size: 13, weight: .medium))
                     .foregroundStyle(.primary)
-                Spacer(minLength: 12)
+                Spacer(minLength: 8)
+                if checked {
+                    Image(systemName: "checkmark")
+                        .font(.system(size: 10, weight: .semibold))
+                        .foregroundStyle(accent)
+                }
             }
             .padding(.horizontal, 8)
             .padding(.vertical, 6)
@@ -1132,6 +1297,7 @@ private struct SettingsMenu: View {
             .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+        .accessibilityAddTraits(checked ? .isSelected : [])
         .onHover { inside in
             if inside { hover.id = id }
             else if hover.id == id { hover.id = nil }

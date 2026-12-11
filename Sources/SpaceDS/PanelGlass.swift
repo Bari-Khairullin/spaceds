@@ -147,6 +147,28 @@ struct SpaceDSEmblem: View {
     }
 }
 
+struct FreshChatLight: View {
+    let opening: TimeInterval?
+
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+    @Environment(\.colorSchemeContrast) private var contrast
+
+    var body: some View {
+        let animate = !reduceMotion && !reduceTransparency && contrast != .increased
+        RadialGradient(colors: [.white.opacity(0.30), Color.accentColor.opacity(0.11), .clear],
+                       center: .center, startRadius: 4, endRadius: 175)
+            .keyframeAnimator(initialValue: 0.0, trigger: animate ? opening : nil) { light, intensity in
+                light.opacity(animate ? intensity : 0)
+            } keyframes: { _ in
+                CubicKeyframe(1, duration: 0.12, startVelocity: 0, endVelocity: 0)
+                CubicKeyframe(0, duration: 0.42, startVelocity: 0, endVelocity: 0)
+            }
+            .allowsHitTesting(false)
+            .accessibilityHidden(true)
+    }
+}
+
 /// Fill and top sheen shared by the panel's small controls. Light and shadow
 /// separate them from the glass; nothing is outlined.
 struct ControlSurface<S: InsettableShape>: View {
@@ -192,8 +214,14 @@ struct ControlSurface<S: InsettableShape>: View {
     }
 }
 
-/// The muted inset shared by the composer and the selected mode chip, so the
-/// pressed chip and the input field read as the same surface.
+enum ComposerGeometry {
+    static let padding: CGFloat = 8
+    static let outerRadius: CGFloat = 23
+    static let trackRadius = outerRadius - padding
+    static let controlRadius = trackRadius - 4
+}
+
+/// Neutral inset shared by both rows of the composer.
 struct PanelInsetSurface<S: InsettableShape>: View {
     var shape: S
 
@@ -208,6 +236,42 @@ struct PanelInsetSurface<S: InsettableShape>: View {
                 colors: [.white.opacity(dark ? 0.04 : 0.12), .clear],
                 startPoint: .top, endPoint: .bottom
             ))
+        }
+    }
+}
+
+struct ModeSelectionGlass: View {
+    @Environment(\.colorScheme) private var colorScheme
+    @Environment(\.colorSchemeContrast) private var contrast
+    @Environment(\.accessibilityReduceTransparency) private var reduceTransparency
+
+    private let shape = RoundedRectangle(cornerRadius: ComposerGeometry.controlRadius)
+    private var dark: Bool { colorScheme == .dark }
+
+    var body: some View {
+        Group {
+            if reduceTransparency {
+                shape.fill(Color(nsColor: .controlBackgroundColor))
+            } else {
+                Color.clear
+                    .glassEffect(.regular.tint(Color.accentColor.opacity(dark ? 0.30 : 0.18)), in: shape)
+                    .overlay {
+                        shape.fill(LinearGradient(
+                            colors: [.white.opacity(dark ? 0.15 : 0.28), .clear],
+                            startPoint: .top, endPoint: .center
+                        ))
+                    }
+            }
+        }
+        .overlay {
+            shape.strokeBorder(LinearGradient(
+                stops: [
+                    .init(color: .white.opacity(dark ? 0.45 : 0.72), location: 0),
+                    .init(color: .white.opacity(0.08), location: 0.55),
+                    .init(color: .primary.opacity(contrast == .increased ? 0.58 : 0.18), location: 1),
+                ],
+                startPoint: .topLeading, endPoint: .bottomTrailing
+            ), lineWidth: contrast == .increased ? 1 : 0.75)
         }
     }
 }
@@ -235,26 +299,15 @@ struct PanelChipStyle: ButtonStyle {
         var body: some View {
             label
                 .foregroundStyle(selected ? Color.primary : Color.secondary)
-                .padding(.horizontal, 11)
-                .frame(minHeight: 31)
-                .background {
-                    ZStack {
-                        Capsule()
-                            .fill(Color.primary.opacity(
-                                pressed ? 0.08 : hover.inside ? 0.06 : 0.035))
-                            .opacity(selected ? 0 : 1)
-                        PanelInsetSurface(shape: Capsule())
-                            .opacity(selected ? 1 : 0)
-                    }
-                }
-                .scaleEffect(pressed ? 0.94 : 1)
-                .animation(reduceMotion ? nil : .spring(response: 0.30, dampingFraction: 0.52),
-                           value: pressed)
-                .animation(reduceMotion ? nil : .spring(response: 0.36, dampingFraction: 0.70),
-                           value: selected)
+                .background(
+                    Color.primary.opacity(pressed ? 0.09 : !selected && hover.inside ? 0.05 : 0),
+                    in: .rect(cornerRadius: ComposerGeometry.controlRadius)
+                )
+                .animation(reduceMotion ? nil : .easeInOut(duration: 0.17), value: pressed)
+                .animation(reduceMotion ? nil : .easeInOut(duration: 0.20), value: selected)
                 .animation(reduceMotion ? nil : .easeOut(duration: 0.15), value: hover.inside)
                 .onHover { hover.inside = $0 }
-                .contentShape(Capsule())
+                .contentShape(.rect(cornerRadius: ComposerGeometry.controlRadius))
         }
     }
 }
@@ -296,42 +349,27 @@ struct PanelIconButtonStyle: ButtonStyle {
     }
 }
 
-/// The send button: a small tinted key that springs when it becomes available
-/// and dips under the pointer, matching the panel's other glass controls.
 struct PanelSendStyle: ButtonStyle {
     let enabled: Bool
-    let accent: Color
+    let sentID: UUID?
 
     func makeBody(configuration: Configuration) -> some View {
-        Send(label: configuration.label, enabled: enabled,
-             pressed: configuration.isPressed, accent: accent)
+        let animate = !reduceMotion
+        let shape = RoundedRectangle(cornerRadius: ComposerGeometry.controlRadius)
+        configuration.label
+            .foregroundStyle(Color.primary)
+            .opacity(enabled ? 0.91 : 0.32)
+            .animation(animate ? .easeInOut(duration: 0.28) : nil, value: enabled)
+            .frame(width: 34, height: 34)
+            .glassEffect(.regular.interactive(), in: shape)
+            .contentShape(shape)
+            .keyframeAnimator(initialValue: 1.0, trigger: animate ? sentID : nil) { key, scale in
+                key.scaleEffect(animate ? scale : 1)
+            } keyframes: { _ in
+                CubicKeyframe(0.94, duration: 0.09, startVelocity: 0, endVelocity: 0)
+                CubicKeyframe(1, duration: 0.21, startVelocity: 0, endVelocity: 0)
+            }
     }
 
-    private struct Send: View {
-        let label: ButtonStyleConfiguration.Label
-        let enabled: Bool
-        let pressed: Bool
-        let accent: Color
-
-        @Environment(\.accessibilityReduceMotion) private var reduceMotion
-
-        private var shape: Circle { Circle() }
-
-        var body: some View {
-            label
-                .foregroundStyle(Color.primary.opacity(enabled ? 0.95 : 0.35))
-                .frame(width: 29, height: 29)
-                .background {
-                    ControlSurface(shape: shape, tint: enabled ? 1 : 0,
-                                   pressed: pressed, accent: accent)
-                        .shadow(color: enabled ? accent.opacity(0.22) : .clear, radius: 6, y: 1)
-                }
-                .contentShape(shape)
-                .scaleEffect(pressed ? 0.90 : enabled ? 1 : 0.96)
-                .animation(reduceMotion ? nil : .spring(response: 0.28, dampingFraction: 0.52),
-                           value: pressed)
-                .animation(reduceMotion ? nil : .spring(response: 0.34, dampingFraction: 0.62),
-                           value: enabled)
-        }
-    }
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
 }

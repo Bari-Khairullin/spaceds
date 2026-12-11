@@ -15,7 +15,7 @@
 </p>
 
 <p align="center">
-  <img src="https://github.com/Bari-Khairullin/spaceds/releases/download/readme-preview/spaceds-preview.png?v=6f68e990c2a00091" alt="SpaceDS chat panel" width="760">
+  <img src="https://github.com/Bari-Khairullin/spaceds/releases/download/readme-preview/spaceds-preview.png?v=b075c9815c0cbc9d" alt="SpaceDS chat panel" width="760">
 </p>
 
 ## When you need it
@@ -55,15 +55,19 @@ used, and dismissed without leaving the current app.
 - **Global panel** — press `⌥ Space` to show or hide SpaceDS from any app. The
   floating panel is up to 520 × 520 points and focuses the composer on open.
 - **Liquid Glass** — the panel follows the system appearance and accent color.
+  Choose System, Light, or Dark in the settings menu.
   Soft light drifts slowly along the window edge and quickens while an answer is
-  generated. Questions and replies appear as translucent glass bubbles, and the
-  ↵ key inside the composer sends them. The panel respects Reduce Motion,
+  generated. A soft flash marks the transition to a fresh chat. Questions and
+  replies appear as translucent bubbles. Draft text moves from the composer
+  into the conversation on send. The panel respects Reduce Motion,
   Reduce Transparency, and Increase Contrast.
 - **Works over full-screen apps** — the panel appears above apps in full-screen
   mode and follows you to the active Space, so you can use it without leaving
   what you are doing.
-- **Streaming answers** — responses appear as they are generated. The transcript
-  stays where you left it instead of following every new line.
+- **Streaming answers** — replies ease into view after the outgoing message
+  lands. The transcript scrolls
+  smoothly until your latest message reaches the top of the panel. Scrolling
+  yourself pauses automatic following for the current response.
 - **Model and reasoning control** — pick a model from `/models` and choose one of
   the reasoning effort levels that model supports. Press `⌥ ↑` or `⌥ ↓` to step
   through the levels without opening the menu.
@@ -73,6 +77,7 @@ used, and dismissed without leaving the current app.
   and `deepseek_read_url` tools supply current facts and cited sources.
 - **Prompt modes** — Style, Translate, Explain, and Search. Press `⌘1`–`⌘4` to
   toggle a mode from the keyboard; press the same shortcut again to turn it off.
+  A Liquid Glass highlight follows the selected mode.
 - **Files and images** — attach files, folders, or paste images. A linked folder
   can be read by DeepSeek when it asks for files and is used as the chat's
   OpenCode project folder.
@@ -116,6 +121,10 @@ SPACEDS_SIGNING_IDENTITY="Developer ID Application: Your Name (TEAMID)" sh scrip
 
 The GitHub Actions workflow builds the same app and uploads `SpaceDS.zip` as a
 workflow artifact.
+
+Run `sh scripts/readme-screenshot.sh` in a macOS desktop session to generate
+`dist/spaceds-preview.png`. The preview shows the same chat in light and dark
+appearance side by side, with the prompt modes off.
 
 ### Gatekeeper
 
