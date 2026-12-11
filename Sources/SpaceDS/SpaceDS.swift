@@ -831,7 +831,7 @@ private struct ChatView: View {
         .overlay {
             if let draft = messageTransfer.draft {
                 MessageTransferView(draft: draft, destination: messageTransfer.destination,
-                                    opacity: messageTransfer.opacity)
+                                    progress: messageTransfer.progress)
             }
         }
         .coordinateSpace(name: Self.panelSpace)

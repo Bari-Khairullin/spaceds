@@ -118,16 +118,8 @@ struct Transcript: NSViewRepresentable {
                     return
                 }
                 guard let x = body["x"].flatMap(Double.init), x.isFinite,
-                      let y = body["y"].flatMap(Double.init), y.isFinite,
-                      let width = body["width"].flatMap(Double.init), width.isFinite, width > 0,
-                      let height = body["height"].flatMap(Double.init), height.isFinite, height > 0 else { return }
-                transfer?.move(id: id, to: CGRect(x: x, y: y, width: width, height: height)) { [weak view] in
-                    view?.callAsyncJavaScript("revealMessageTransfer(id)", arguments: ["id": id.uuidString],
-                                              in: nil, in: .page, completionHandler: nil)
-                } finish: { [weak view] in
-                    view?.callAsyncJavaScript("finishMessageTransfer(id)", arguments: ["id": id.uuidString],
-                                              in: nil, in: .page, completionHandler: nil)
-                }
+                      let y = body["y"].flatMap(Double.init), y.isFinite else { return }
+                landMessage(id: id, question: CGPoint(x: x, y: y))
             case "saveScript":
                 guard let source = body["source"], let language = body["language"] else { return }
                 Workspace.save(source, language: language, in: view?.window)
@@ -148,6 +140,32 @@ struct Transcript: NSViewRepresentable {
         private var ready = false
         private var scheduled = false
         private var rendering = false
+
+        private func landMessage(id: UUID, question: CGPoint) {
+            guard let view else { return }
+            let finish: () -> Void = { [weak view] in
+                view?.callAsyncJavaScript("finishMessageTransfer(id)", arguments: ["id": id.uuidString],
+                                          in: nil, in: .page, completionHandler: nil)
+            }
+            guard let transfer, let origin = transfer.move(id: id, to: question, cancelLanding: finish) else {
+                finish()
+                return
+            }
+            view.callAsyncJavaScript(
+                "return await landMessageTransfer(id, x, y, duration, easing, fadeStart, fadeEnd)",
+                arguments: ["id": id.uuidString, "x": Double(origin.x), "y": Double(origin.y),
+                            "duration": MessageTransfer.duration * 1000, "easing": MessageTransfer.easing,
+                            "fadeStart": MessageTransfer.fadeStart, "fadeEnd": MessageTransfer.fadeEnd],
+                in: nil, in: .page
+            ) { [weak transfer] result in
+                guard let transfer, transfer.draft?.id == id else { return }
+                if case .success(let value) = result, value as? Bool == true {
+                    transfer.landed(id: id)
+                } else {
+                    transfer.cancel()
+                }
+            }
+        }
 
         fileprivate func submit(_ snapshot: Snapshot, to view: WKWebView) {
             pending = snapshot

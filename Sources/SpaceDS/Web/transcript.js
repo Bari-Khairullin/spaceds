@@ -22,11 +22,13 @@ const PULSE_MS = 1150;
 const FOLLOW_TOP = 12;
 const FOLLOW_TAU = 78;
 const FOLLOW_MAX_SPEED = 1.8;
+const FOLLOW_RAMP_MS = 100;
 const reduceMotion = matchMedia("(prefers-reduced-motion: reduce)");
 let followAnswer = false;
 let followTarget = null;
 let followFrame = null;
 let followLast = 0;
+let followRampStart = null;
 let followWritten = 0;
 let lastStreaming = false;
 
@@ -135,7 +137,7 @@ function answerTarget() {
     return Math.floor(Math.max(0, Math.min(top - FOLLOW_TOP, max)));
 }
 
-function followScroll(target) {
+function followScroll(target, afterLanding = false) {
     followTarget = target;
     if (reduceMotion.matches) {
         writeOffset(target);
@@ -144,6 +146,7 @@ function followScroll(target) {
     }
     if (followFrame == null) {
         followLast = 0;
+        followRampStart = afterLanding ? performance.now() : null;
         followFrame = requestAnimationFrame(followTick);
     }
 }
@@ -164,7 +167,8 @@ function followTick(now) {
     }
     // Time-based easing: quick to settle, but no visible jumps.
     const eased = Math.abs(delta) * (1 - Math.exp(-step / FOLLOW_TAU));
-    const distance = Math.max(1, Math.min(eased, step * FOLLOW_MAX_SPEED));
+    const ramp = followRampStart == null ? 1 : Math.min(1, (now - followRampStart + step) / FOLLOW_RAMP_MS);
+    const distance = Math.max(1, Math.min(eased, step * FOLLOW_MAX_SPEED) * ramp);
     writeOffset(scroller.scrollTop + Math.sign(delta) * distance);
     if (!offerMessageTransfer()) followFrame = requestAnimationFrame(followTick);
 }
@@ -248,11 +252,17 @@ function render(snapshot) {
         && snapshot.flightID === lastTurn?.id);
     const generating = Boolean(lastTurn && snapshot.live != null);
     const startedGenerating = generating && !lastStreaming;
+    // The question and attachments are fixed once sent. Keep the question's
+    // animation attached to the same node while the latest answer is replaced.
+    const retainedArticle = !changedChat && !newTurn && snapshot.turns.length === 1
+        && snapshot.start === transcript.childElementCount - 1 ? transcript.lastElementChild : null;
     if (changedChat || newTurn) {
         finishFlight();
         cancelMessageTransfer();
     } else if (nativeTransfer && nativeTransfer.id !== snapshot.transferID) {
         finishMessageTransfer(nativeTransfer.id);
+    } else if (nativeTransfer?.animation && !retainedArticle) {
+        cancelMessageTransfer();
     }
     if (changedChat || newTurn || startedGenerating) {
         stopFollowing();
@@ -265,11 +275,13 @@ function render(snapshot) {
     lastStreaming = generating;
     chatID = snapshot.id;
     lastTurnID = lastTurn?.id;
-    while (transcript.childElementCount > snapshot.start) transcript.lastElementChild.remove();
+    if (!retainedArticle) {
+        while (transcript.childElementCount > snapshot.start) transcript.lastElementChild.remove();
+    }
 
     for (const [index, turn] of snapshot.turns.entries()) {
-        const article = element("article", transcript);
-        if (turn.question || turn.attachments?.length) {
+        const article = retainedArticle ?? element("article", transcript);
+        if (!retainedArticle && (turn.question || turn.attachments?.length)) {
             const message = element("div", article);
             message.className = "user-message";
             if (turn.question) element("div", message, turn.question).className = "question";
@@ -288,7 +300,7 @@ function render(snapshot) {
                 }
             }
         }
-        const answer = element("div", article);
+        const answer = document.createElement("div");
         answer.className = "answer";
         const links = [];
         const seen = new Set();
@@ -340,6 +352,8 @@ function render(snapshot) {
             status.setAttribute("role", "status");
         }
         if (!turn.search) drawSources(false);
+        if (retainedArticle) article.lastElementChild.replaceWith(answer);
+        else article.append(answer);
     }
     // Restore the offset after rebuilding the DOM. Only explicit sends and
     // new requests can resume following after the reader scrolls manually.
@@ -369,8 +383,12 @@ function render(snapshot) {
 
 function offerMessageTransfer() {
     if (!nativeTransfer || nativeTransfer.offered) return false;
-    const target = transcript.querySelector("article:last-child .user-message")?.getBoundingClientRect();
-    if (!target || target.top < 0 || target.top + Math.min(target.height, 56) > window.innerHeight) return false;
+    const message = transcript.querySelector("article:last-child .user-message");
+    const target = message?.getBoundingClientRect();
+    const question = message?.querySelector(".question")?.getBoundingClientRect();
+    if (!question || !target || target.top < 0 || target.top + Math.min(target.height, 56) > window.innerHeight) {
+        return false;
+    }
 
     // Keep the landing position still while AppKit carries the draft across the composer.
     nativeTransfer.offered = true;
@@ -380,31 +398,48 @@ function offerMessageTransfer() {
     followTarget = null;
     followLast = 0;
     window.webkit.messageHandlers.messageTransfer.postMessage({
-        id: nativeTransfer.id, x: String(target.left), y: String(target.top),
-        width: String(target.width), height: String(Math.min(target.height, window.innerHeight - target.top))
+        id: nativeTransfer.id, x: String(question.left), y: String(question.top)
     });
+    return true;
+}
+
+async function landMessageTransfer(id, x, y, duration, easing, fadeStart, fadeEnd) {
+    if (nativeTransfer?.id !== id) return false;
+    const message = transcript.querySelector("article:last-child .user-message");
+    const question = message?.querySelector(".question")?.getBoundingClientRect();
+    if (!question) return false;
+
+    const animation = message.animate([
+        { transform: `translate(${x - question.left}px, ${y - question.top}px)`, opacity: 0 },
+        { opacity: 0, offset: fadeStart },
+        { opacity: 1, offset: fadeEnd },
+        { transform: "none", opacity: 1 }
+    ], { duration, easing, fill: "both" });
+    nativeTransfer.animation = animation;
+    try {
+        await animation.finished;
+    } catch {
+        return false;
+    }
+    if (nativeTransfer?.animation !== animation) return false;
+    finishMessageTransfer(id);
     return true;
 }
 
 function finishMessageTransfer(id) {
     if (nativeTransfer?.id !== id) return;
     const resume = nativeTransfer.resume;
+    nativeTransfer.animation?.cancel();
     nativeTransfer = undefined;
     transcript.classList.remove("sending");
     presentLatestReply();
-    if (resume) followScroll(answerTarget());
-}
-
-function revealMessageTransfer(id) {
-    if (nativeTransfer?.id !== id) return;
-    transcript.classList.remove("sending");
-    transcript.querySelector("article:last-child .user-message")
-        ?.animate([{opacity: 0}, {opacity: 1}], {duration: 80, easing: "ease-out"});
+    if (resume) followScroll(answerTarget(), true);
 }
 
 function cancelMessageTransfer() {
     if (!nativeTransfer) return;
     const id = nativeTransfer.id;
+    nativeTransfer.animation?.cancel();
     nativeTransfer = undefined;
     transcript.classList.remove("sending");
     presentLatestReply();
