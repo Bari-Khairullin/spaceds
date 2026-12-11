@@ -360,7 +360,10 @@ function render(snapshot) {
     if (!offerMessageTransfer() && followAnswer && lastTurn && !nativeTransfer?.offered) {
         followScroll(answerTarget());
     }
-    if (!generating) followAnswer = false;
+    if (!generating) {
+        followAnswer = false;
+        visibleWaitingLabel = undefined;
+    }
     presentLatestReply();
 }
 

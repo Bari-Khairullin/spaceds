@@ -1,11 +1,11 @@
 import Foundation
 
-struct ExchangeQuote: Codable {
+struct ExchangeQuote: Codable, Equatable {
     let rublesPerDollar: Decimal
     let date: String
 }
 
-struct Usage: Codable {
+struct Usage: Codable, Equatable {
     let input: Int
     let cached: Int?
     let output: Int

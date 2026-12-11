@@ -387,16 +387,23 @@ final class ChatStore: ObservableObject {
                 chats[index].turns[position].output = output
                 chats[index].turns[position].usage = usage
                 save()
-                if let usage, let quote = await ExchangeRate.shared.quote(),
-                   let chatIndex = chats.firstIndex(where: { $0.id == chatID }),
-                   let turnIndex = chats[chatIndex].turns.firstIndex(where: { $0.id == turn.id }) {
-                    chats[chatIndex].turns[turnIndex].usage = usage.withQuote(quote)
-                    save()
+                if let usage {
+                    let turnID = turn.id
+                    Task { await updateUsageQuote(usage, chatID: chatID, turnID: turnID) }
                 }
             } catch {
                 errors[chatID] = error.localizedDescription
             }
         }
+    }
+
+    private func updateUsageQuote(_ usage: Usage, chatID: UUID, turnID: UUID) async {
+        guard let quote = await ExchangeRate.shared.quote(),
+              let chatIndex = chats.firstIndex(where: { $0.id == chatID }),
+              let turnIndex = chats[chatIndex].turns.firstIndex(where: { $0.id == turnID }),
+              chats[chatIndex].turns[turnIndex].usage == usage else { return }
+        chats[chatIndex].turns[turnIndex].usage = usage.withQuote(quote)
+        save()
     }
 
     func openInOpenCode(_ chat: Chat, directory: URL, create: Bool = false,
