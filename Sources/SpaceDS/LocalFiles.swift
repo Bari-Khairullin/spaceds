@@ -31,16 +31,44 @@ struct Attachment: Codable, Identifiable {
     }
 }
 
+/// A file the model wrote with the `write_file` tool.
+struct WrittenFile: Codable, Identifiable, Hashable {
+    var id = UUID()
+    let path: String
+    var name: String { URL(fileURLWithPath: path).lastPathComponent }
+}
+
 struct LocalFiles {
     let folder: String?
     let attachments: [Attachment]
+    /// Fallback folder for generated files when the chat has no linked folder.
+    let workspace: URL?
     private static let limit = 64_000
+    private static let writeLimit = 1_000_000
+
+    /// Generated files are turned off for now. Set to true to offer `write_file` again.
+    static let writingEnabled = false
 
     static let tools: [[String: Any]] = ["list_files", "read_file"].map { name in
         ["type": "function", "name": name,
          "description": name == "list_files" ? "List granted attachments and immediate children of a granted folder. Use an empty path for the root." : "Read a granted local file. Use a path returned by list_files.",
          "parameters": ["type": "object", "properties": ["path": ["type": "string"]], "required": ["path"], "additionalProperties": false]]
     }
+
+    static let writeTools: [[String: Any]] = [[
+        "type": "function", "name": "write_file",
+        "description": "Save a generated file in the chat's working folder. Pass the complete content and a relative path such as notes.md or src/main.py. An existing file is replaced only when overwrite is true.",
+        "parameters": [
+            "type": "object",
+            "properties": [
+                "path": ["type": "string"],
+                "content": ["type": "string"],
+                "overwrite": ["type": "boolean"]
+            ],
+            "required": ["path", "content"],
+            "additionalProperties": false
+        ]
+    ]]
 
     private func resolve(_ path: String, directory: Bool) throws -> URL {
         let root = folder.map { URL(fileURLWithPath: $0) }
@@ -50,13 +78,15 @@ struct LocalFiles {
         let original: URL
         if path.hasPrefix("/") { original = URL(fileURLWithPath: path) }
         else if let root { original = root.appending(path: path) }
+        else if let workspace { original = workspace.appending(path: path) }
         else { throw AppError.message("Use an attached file path.") }
         let url = original.resolvingSymlinksInPath().standardizedFileURL
         let explicitlyAttached = attachments.contains {
             $0.path == original.path && URL(fileURLWithPath: $0.path).resolvingSymlinksInPath().standardizedFileURL.path == $0.path
         }
         let inFolder = root.map { url.path == $0.path || url.path.hasPrefix($0.path == "/" ? "/" : $0.path + "/") } ?? false
-        guard inFolder || (!directory && explicitlyAttached) else {
+        let inWorkspace = workspace.map { Self.contains(url, in: $0) } ?? false
+        guard inFolder || inWorkspace || (!directory && explicitlyAttached) else {
             throw AppError.message("This path is outside the granted file scope.")
         }
         let values = try? url.resourceValues(forKeys: [.isRegularFileKey, .isDirectoryKey])
@@ -67,9 +97,15 @@ struct LocalFiles {
         return url
     }
 
-    func run(name: String, arguments: String) throws -> [[String: String]] {
-        guard let args = try JSONSerialization.jsonObject(with: Data(arguments.utf8)) as? [String: String],
-              let path = args["path"] else { throw AppError.message("A file path is required.") }
+    func run(name: String, arguments: String) throws -> (parts: [[String: String]], file: WrittenFile?) {
+        guard let args = try JSONSerialization.jsonObject(with: Data(arguments.utf8)) as? [String: Any] else {
+            throw AppError.message("The file request was not valid JSON.")
+        }
+        if name == "write_file" {
+            let file = try write(args)
+            return ([["type": "input_text", "text": "Saved “\(file.name)” at \(file.path)."]], file)
+        }
+        guard let path = args["path"] as? String else { throw AppError.message("A file path is required.") }
         if name == "list_files" {
             var names = path.isEmpty ? attachments.map(\.path) : []
             if folder != nil || !path.isEmpty {
@@ -89,12 +125,71 @@ struct LocalFiles {
                 }
                 if let listingError { throw listingError }
             }
-            return [["type": "input_text", "text": String(names.joined(separator: "\n").prefix(Self.limit))]]
+            return ([["type": "input_text", "text": String(names.joined(separator: "\n").prefix(Self.limit))]], nil)
         }
         guard name == "read_file" else { throw AppError.message("Unknown local tool.") }
         let url = try resolve(path, directory: false)
-        if let image = try Self.imagePart(url) { return [image] }
-        return [["type": "input_text", "text": try Self.extract(url)]]
+        if let image = try Self.imagePart(url) { return ([image], nil) }
+        return ([["type": "input_text", "text": try Self.extract(url)]], nil)
+    }
+
+    /// The linked folder when there is one, otherwise the app-owned workspace folder.
+    private func writeRoot() throws -> URL {
+        if let folder {
+            let root = URL(fileURLWithPath: folder)
+            guard FileManager.default.fileExists(atPath: root.path) else {
+                throw AppError.message("The granted folder has moved. Choose it again.")
+            }
+            return root
+        }
+        guard let workspace else { throw AppError.message("No working folder is available for saving files.") }
+        return workspace
+    }
+
+    private func destination(_ path: String, in root: URL) throws -> URL {
+        let parts = path.split(separator: "/", omittingEmptySubsequences: true).map(String.init)
+        guard !path.hasPrefix("/"), !parts.isEmpty, parts.count <= 4,
+              parts.allSatisfy({ $0 != "." && $0 != ".." && !$0.hasPrefix(".") && !$0.contains(":") }) else {
+            throw AppError.message("Use a relative path without “..”, hidden folders, or a leading “/”.")
+        }
+        return parts.reduce(root) { $0.appending(path: $1) }
+    }
+
+    private static func contains(_ url: URL, in root: URL) -> Bool {
+        let path = url.resolvingSymlinksInPath().standardizedFileURL.path
+        let base = root.resolvingSymlinksInPath().standardizedFileURL.path
+        return path == base || path.hasPrefix(base == "/" ? "/" : base + "/")
+    }
+
+    private func write(_ args: [String: Any]) throws -> WrittenFile {
+        guard let path = args["path"] as? String, let content = args["content"] as? String else {
+            throw AppError.message("A file path and content are required.")
+        }
+        guard !content.isEmpty else { throw AppError.message("The file content is empty.") }
+        guard content.utf8.count <= Self.writeLimit else {
+            throw AppError.message("The file is larger than 1 MB. Save it in smaller parts.")
+        }
+        let root = try writeRoot()
+        let url = try destination(path, in: root)
+        let manager = FileManager.default
+        var isDirectory: ObjCBool = false
+        let exists = manager.fileExists(atPath: url.path, isDirectory: &isDirectory)
+        if exists {
+            guard !isDirectory.boolValue else { throw AppError.message("“\(url.lastPathComponent)” is a folder.") }
+            guard Self.contains(url, in: root) else {
+                throw AppError.message("The file path leaves the working folder.")
+            }
+            guard args["overwrite"] as? Bool == true else {
+                throw AppError.message("“\(url.lastPathComponent)” already exists in the working folder. Choose another name or pass overwrite.")
+            }
+        }
+        try manager.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
+        guard Self.contains(url.deletingLastPathComponent(), in: root) else {
+            throw AppError.message("The file path leaves the working folder.")
+        }
+        try Data(content.utf8).write(to: url, options: .atomic)
+        try? manager.setAttributes([.posixPermissions: 0o644], ofItemAtPath: url.path)
+        return WrittenFile(path: url.path)
     }
 
     func checkAttachment(_ file: Attachment) throws {
