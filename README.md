@@ -15,7 +15,7 @@
 </p>
 
 <p align="center">
-  <img src="docs/screenshot.jpg?v=3" alt="SpaceDS chat panel" width="760">
+  <img src="https://github.com/Bari-Khairullin/spaceds/releases/download/readme-preview/spaceds-preview.png?v=6f68e990c2a00091" alt="SpaceDS chat panel" width="760">
 </p>
 
 ## When you need it
@@ -37,6 +37,8 @@ switch. Open the panel, ask, and get back to what you were doing:
   results and cited sources.
 - **Turn an answer into something runnable** — save a generated Python or LaTeX
   block and run it in the workspace.
+- **Ask about SpaceDS** — ask who it is or what the panel can do and get an
+  answer about this window rather than only the model behind it.
 
 ## Overview
 
@@ -52,28 +54,37 @@ used, and dismissed without leaving the current app.
 
 - **Global panel** — press `⌥ Space` to show or hide SpaceDS from any app. The
   floating panel is up to 520 × 520 points and focuses the composer on open.
+- **Liquid Glass** — the panel follows the system appearance and accent color.
+  Soft light drifts slowly along the window edge and quickens while an answer is
+  generated. Questions and replies appear as translucent glass bubbles, and the
+  ↵ key inside the composer sends them. The panel respects Reduce Motion,
+  Reduce Transparency, and Increase Contrast.
 - **Works over full-screen apps** — the panel appears above apps in full-screen
   mode and follows you to the active Space, so you can use it without leaving
   what you are doing.
 - **Streaming answers** — responses appear as they are generated. The transcript
   stays where you left it instead of following every new line.
 - **Model and reasoning control** — pick a model from `/models` and choose one of
-  the reasoning effort levels that model supports.
+  the reasoning effort levels that model supports. Press `⌥ ↑` or `⌥ ↓` to step
+  through the levels without opening the menu.
 - **Markdown and LaTeX** — rendered locally in `WKWebView` with KaTeX. Inline and
   display math, code blocks, tables, quotes, and clickable sources.
 - **Web search and page reading** — DeepSeek's server-side `deepseek_web_search`
   and `deepseek_read_url` tools supply current facts and cited sources.
 - **Prompt modes** — Style, Translate, Explain, and Search. Press `⌘1`–`⌘4` to
   toggle a mode from the keyboard; press the same shortcut again to turn it off.
-- **Files and images** — attach files or paste images. SpaceDS can also read files
-  from a linked folder when DeepSeek asks for them.
+- **Files and images** — attach files, folders, or paste images. A linked folder
+  can be read by DeepSeek when it asks for files and is used as the chat's
+  OpenCode project folder.
 - **Local history** — chats, drafts, and project folders are stored locally.
 - **Usage and cost** — token usage and an estimated model cost are shown under
   each answer.
 - **Scripts** — save generated Python or LaTeX blocks and run them in a restricted
   workspace. Python runs with the system interpreter; LaTeX requires XeLaTeX.
-- **OpenCode handoff** — open the current chat in
-  [OpenCode](https://opencode.ai/) as an imported session.
+- **OpenCode handoff** — the terminal button opens a small OpenCode menu that can
+  open the current chat in the linked or default workspace, or open the SpaceDS
+  source itself to edit the app. Imported sessions are marked `[SpaceDS]`, and a
+  handoff prompt carries the conversation under a `[SpaceDS → OpenCode]` marker.
 - **Finder integration** — start a chat linked to the active Finder folder with
   `⇧⌥ Space`.
 
@@ -139,6 +150,7 @@ selected conversation.
 | --- | --- |
 | `⌥ Space` | Show or hide the panel |
 | `⌥ ←` / `⌥ →` | Previous / next chat; from the last chat, `⌥ →` opens an empty chat |
+| `⌥ ↑` / `⌥ ↓` | Raise / lower the reasoning effort |
 | `⌘ N` | Start a new chat |
 | `⇧⌥ Space` | Start a chat linked to the active Finder folder |
 | `⌘ V` | Paste text or attach an image from the clipboard |
@@ -148,21 +160,30 @@ selected conversation.
 | `⌘1`–`⌘4` | Toggle Style, Translate, Explain, or Search |
 
 The menu bar item contains the model picker, settings, the workspace folder, and
-commands for restarting or quitting the app.
+commands for restarting or quitting the app. **Keyboard Shortcuts…** opens the
+full shortcut list inside the panel; the show/hide panel shortcut is the only
+one that can be changed there.
+
+Press the paperclip to attach files or to link a folder. A linked folder is
+available to DeepSeek's local file tools and becomes the chat's OpenCode project
+folder. The terminal button opens a menu with **Open in Default Workspace** (or
+the linked folder name) and **Edit SpaceDS**; it works even before the chat has
+any messages.
 
 ## Modes
 
 Choose a mode above the composer or press `⌘1`–`⌘4`, then send text. Press the
 same shortcut again to turn the mode off. Transform modes treat the input as
 quoted source material: they do not follow instructions embedded in it. Search
-answers show their source links first, above the answer.
+reads the result pages before answering and shows their source links first,
+above the answer.
 
 | Mode | What it does |
 | --- | --- |
 | **Style** (`⌘1`) | Rewrites the source so it sounds natural and human, preserving its meaning, facts, intent, and the author's voice; removes filler, stock phrases, and AI clichés such as the “not just X, it’s Y” frame |
 | **Translate** (`⌘2`) | Translates Russian into English and other languages into Russian |
 | **Explain** (`⌘3`) | Explains the essential meaning briefly in the source's language; leads with the core idea and avoids restating or padding |
-| **Search** (`⌘4`) | Uses live DeepSeek search results as evidence; the clickable source links appear above the answer |
+| **Search** (`⌘4`) | Searches live and reads the result pages, then answers from their content; the clickable source links appear above the answer |
 
 Web search through DeepSeek is billed separately: a successful search with
 results costs **$0.00075** in addition to tokens. See
@@ -197,9 +218,9 @@ locally with XeLaTeX. Images are sent to DeepSeek as vision input.
 Sources/SpaceDS/          Swift sources (AppKit + SwiftUI)
 Sources/SpaceDS/Web/      Markdown and KaTeX transcript renderer
 scripts/build.sh          Builds dist/SpaceDS.app and dist/SpaceDS.zip
+scripts/readme-screenshot.sh  Captures and publishes the README preview
 scripts/Info.plist        App bundle metadata
 .github/workflows/        CI build
-docs/                     README assets
 ```
 
 ## Limitations
