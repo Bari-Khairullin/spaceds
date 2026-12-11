@@ -44,9 +44,19 @@ final class ChatStore: ObservableObject {
     var composerFocused = false
     let isPreview: Bool
     private(set) var key: String?
+    private(set) var restoredUpdateDrafts = false
     private let empty = UUID()
     private let file: URL
     private var canSave = true
+    private var updateDraftFile: URL { file.deletingLastPathComponent().appending(path: "update-drafts.json") }
+
+    private struct UpdateDrafts: Codable {
+        let empty: UUID
+        let selected: UUID?
+        let drafts: [UUID: String]
+        let modes: [UUID: PromptMode]
+        let attachments: [UUID: [Attachment]]
+    }
 
     var draftID: UUID { selected ?? empty }
     var chat: Chat? { chats.first { $0.id == selected } }
@@ -91,9 +101,36 @@ final class ChatStore: ObservableObject {
             storageError = "Could not open history: \(error.localizedDescription)"
         }
         selected = chats.last?.id
+        restoreUpdateDrafts()
         loadKey()
         reconcileSelection()
         if key != nil { Task { await refreshModels() } }
+    }
+
+    func saveDraftsForUpdate() throws {
+        let state = UpdateDrafts(empty: empty, selected: selected, drafts: drafts, modes: modes,
+                                 attachments: attachmentDrafts)
+        try FileManager.default.createDirectory(at: updateDraftFile.deletingLastPathComponent(),
+                                                withIntermediateDirectories: true)
+        try JSONEncoder().encode(state).write(to: updateDraftFile, options: .atomic)
+    }
+
+    func removeUpdateDraftFile() {
+        try? FileManager.default.removeItem(at: updateDraftFile)
+    }
+
+    private func restoreUpdateDrafts() {
+        guard let data = try? Data(contentsOf: updateDraftFile),
+              let state = try? JSONDecoder().decode(UpdateDrafts.self, from: data) else { return }
+        selected = state.selected.flatMap { id in chats.contains { $0.id == id } ? id : nil }
+        drafts = state.drafts
+        modes = state.modes
+        attachmentDrafts = state.attachments
+        drafts[empty] = drafts.removeValue(forKey: state.empty)
+        modes[empty] = modes.removeValue(forKey: state.empty)
+        attachmentDrafts[empty] = attachmentDrafts.removeValue(forKey: state.empty)
+        restoredUpdateDrafts = true
+        removeUpdateDraftFile()
     }
 
     private func loadKey() {

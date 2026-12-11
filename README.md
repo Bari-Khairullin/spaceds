@@ -120,7 +120,8 @@ SPACEDS_SIGNING_IDENTITY="Developer ID Application: Your Name (TEAMID)" sh scrip
 ```
 
 The GitHub Actions workflow builds the same app and uploads `SpaceDS.zip` as a
-workflow artifact.
+workflow artifact. Pushing a version tag such as `v0.2.0` stamps that version into
+the app and publishes the ZIP as a stable GitHub release.
 
 Run `sh scripts/readme-screenshot.sh` in a macOS desktop session to generate
 `dist/spaceds-preview.png`. The preview shows the same chat in light and dark
@@ -172,6 +173,10 @@ The menu bar item contains the model picker, settings, the workspace folder, and
 commands for restarting or quitting the app. **Keyboard Shortcuts…** opens the
 full shortcut list inside the panel; the show/hide panel shortcut is the only
 one that can be changed there.
+
+Choose **Check for Updates…** in the panel’s three-dot menu to install the latest
+stable GitHub release when it is newer than your copy. SpaceDS verifies the
+download, waits for current answers to finish, saves drafts, and restarts.
 
 Press the paperclip to attach files or to link a folder. A linked folder is
 available to DeepSeek's local file tools and becomes the chat's OpenCode project
@@ -229,12 +234,12 @@ Sources/SpaceDS/Web/      Markdown and KaTeX transcript renderer
 scripts/build.sh          Builds dist/SpaceDS.app and dist/SpaceDS.zip
 scripts/readme-screenshot.sh  Captures and publishes the README preview
 scripts/Info.plist        App bundle metadata
-.github/workflows/        CI build
+.github/workflows/        CI build and release publishing
 ```
 
 ## Limitations
 
-- The app is currently at version 0.1.0 and under active development.
+- SpaceDS is under active development.
 - Release builds are ad-hoc signed, not notarized, and not distributed through
   the Mac App Store.
 - DeepSeek API usage and web search are billed by DeepSeek. SpaceDS only estimates

@@ -17,6 +17,14 @@ cp "$bin/SpaceDS" "$app/Contents/MacOS/SpaceDS"
 cp -R "$bin/SpaceDS_SpaceDS.bundle" "$app/Contents/Resources/"
 cp scripts/SpaceDS.icns "$app/Contents/Resources/SpaceDS.icns"
 cp scripts/Info.plist "$app/Contents/Info.plist"
+if [ -n "${SPACEDS_RELEASE_VERSION:-}" ]; then
+    if ! printf '%s\n' "$SPACEDS_RELEASE_VERSION" | LC_ALL=C grep -Ex '[0-9]+\.[0-9]+\.[0-9]+' >/dev/null; then
+        printf 'Invalid SpaceDS release version: %s\n' "$SPACEDS_RELEASE_VERSION" >&2
+        exit 1
+    fi
+    /usr/libexec/PlistBuddy -c "Set :CFBundleShortVersionString $SPACEDS_RELEASE_VERSION" "$app/Contents/Info.plist"
+    /usr/libexec/PlistBuddy -c "Set :CFBundleVersion $SPACEDS_RELEASE_VERSION" "$app/Contents/Info.plist"
+fi
 codesign --force --sign "${SPACEDS_SIGNING_IDENTITY:--}" "$app"
 codesign --verify --strict "$app"
 zip=dist/SpaceDS.zip

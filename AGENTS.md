@@ -60,13 +60,35 @@ Versions of the old JPG already committed to Git remain in its history.
 
 ## Commits and pushes
 
-- Do not push to the repository unless the user explicitly asks for a push.
+- Push only when the user explicitly asks to push or publish a release.
 - Make commits atomic: one logical change per commit, with a message that says
   what changed and why. Do not mix unrelated fixes in one commit.
 - When a push includes design changes, refresh the README preview image first
   and commit the updated link with the change (see above).
 - Keep `README.md` current: features, shortcuts, limits, and the project layout
   must match the app.
+
+## App releases
+
+When the user asks to publish a release, manage it end to end. Use the version
+they specify, or choose the next version yourself.
+
+1. Check the latest stable GitHub release and existing `vMAJOR.MINOR.PATCH` tags.
+   For the first release, use the bundle version in `scripts/Info.plist` as the
+   starting point. Use a patch bump for fixes, a minor bump for compatible
+   features, and a major bump for breaking changes. Reserve `readme-preview`
+   for the README screenshot.
+2. Update the default marketing version in `scripts/Info.plist` and any
+   version-specific documentation. Build and verify the release with
+   `SPACEDS_RELEASE_VERSION=MAJOR.MINOR.PATCH sh scripts/build.sh`, then tag the
+   verified release commit as `vMAJOR.MINOR.PATCH`.
+3. Push the release commit and its tag. GitHub Actions stamps the tag version
+   into the bundle, generates release notes, and publishes `SpaceDS.zip` as the
+   latest stable release.
+4. Follow the workflow through completion and verify that the latest stable
+   release lists the expected tag and downloadable ZIP with a SHA-256 digest.
+   SpaceDS uses that release for **Check for Updates…**. Fix recoverable
+   publication failures and use a new version for follow-up releases.
 
 Source layout:
 

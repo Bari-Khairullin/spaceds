@@ -54,6 +54,7 @@ private enum PanelAppearance: String, CaseIterable {
 private final class PanelPresentation: ObservableObject {
     @Published var freshOpening: TimeInterval?
     @Published var isVisible = false
+    @Published var updateStatus: String?
     @Published var appearance = PanelAppearance(
         rawValue: UserDefaults.standard.string(forKey: PanelAppearance.defaultsKey) ?? ""
     ) ?? .system
@@ -125,6 +126,7 @@ private final class AppController: NSObject, NSApplicationDelegate, NSWindowDele
                             shortcuts: { [weak self] in self?.showShortcuts() },
                             editShortcut: { [weak self] in self?.chooseShortcut() },
                             announceOpened: { [weak self] in self?.announceCleanOpening() },
+                            checkForUpdates: { [weak self] in self?.checkForUpdates() },
                             chooseAppearance: { [weak self] in self?.chooseAppearance($0) })
         if let screenshotOutput {
             presentation.isVisible = true
@@ -260,18 +262,92 @@ private final class AppController: NSObject, NSApplicationDelegate, NSWindowDele
     @objc private func quitFromMenu() { NSApp.terminate(nil) }
 
     @objc private func relaunchFromMenu() {
+        do {
+            try scheduleRelaunch()
+            NSApp.terminate(nil)
+        } catch { NSApp.presentError(error) }
+    }
+
+    private func scheduleRelaunch(after update: AppUpdate.Prepared? = nil) throws {
         // Wait for this instance to release its shortcut before opening the bundle again.
         let launch = Process()
         launch.executableURL = URL(fileURLWithPath: "/bin/sh")
         launch.arguments = [
             "-c",
-            "while kill -0 \"$1\" 2>/dev/null; do /bin/sleep 0.1; done; exec /usr/bin/open -n -g \"$2\"",
-            "SpaceDS-relaunch", String(ProcessInfo.processInfo.processIdentifier), Bundle.main.bundleURL.path
+            """
+            while kill -0 "$1" 2>/dev/null; do /bin/sleep 0.1; done
+            if /usr/bin/open -n -g "$2"; then
+                if [ -n "$3" ]; then /bin/rm -rf -- "$3"; fi
+            elif [ -n "$3" ] && /bin/mv "$2" "$3/failed.app"; then
+                if /bin/mv "$4" "$2"; then
+                    /usr/bin/open -n -g "$2"
+                else
+                    /bin/mv "$3/failed.app" "$2"
+                fi
+            fi
+            """,
+            "SpaceDS-relaunch", String(ProcessInfo.processInfo.processIdentifier), Bundle.main.bundleURL.path,
+            update?.directory.path ?? "", update?.bundle.path ?? ""
         ]
-        do {
-            try launch.run()
-            NSApp.terminate(nil)
-        } catch { NSApp.presentError(error) }
+        try launch.run()
+    }
+
+    private func checkForUpdates() {
+        guard presentation.updateStatus == nil else { return }
+        let bundle = Bundle.main
+        guard let version = bundle.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String,
+              let identifier = bundle.bundleIdentifier,
+              bundle.bundleURL.pathExtension == "app" else {
+            showUpdateMessage("SpaceDS Updates", detail: "Open the SpaceDS app bundle to install updates.")
+            return
+        }
+        presentation.updateStatus = "Checking for Updates…"
+        Task {
+            defer { presentation.updateStatus = nil }
+            do {
+                guard let update = try await AppUpdate.prepare(for: bundle.bundleURL, version: version,
+                                                               identifier: identifier) else {
+                    showUpdateMessage("No Update Available",
+                                      detail: "No newer stable release is available for SpaceDS \(version).")
+                    return
+                }
+                do {
+                    while !store.live.isEmpty || store.savingKey {
+                        presentation.updateStatus = "Waiting to Install Update…"
+                        try await Task.sleep(for: .milliseconds(250))
+                    }
+                    guard !store.editingKey || store.keyDraft.isEmpty else {
+                        throw AppError.message("Finish editing the API key, then check for updates again.")
+                    }
+                    try store.saveDraftsForUpdate()
+                } catch {
+                    update.discard()
+                    throw error
+                }
+                do {
+                    try update.install(at: bundle.bundleURL) { try scheduleRelaunch(after: update) }
+                } catch {
+                    store.removeUpdateDraftFile()
+                    throw error
+                }
+                NSApp.terminate(nil)
+            } catch {
+                showUpdateMessage("Could Not Update SpaceDS", detail: error.localizedDescription)
+            }
+        }
+    }
+
+    private func showUpdateMessage(_ title: String, detail: String) {
+        let alert = NSAlert()
+        alert.messageText = title
+        alert.informativeText = detail
+        alert.addButton(withTitle: "OK")
+        if panel.isVisible {
+            alert.beginSheetModal(for: panel)
+        } else {
+            NSApp.activate()
+            alert.runModal()
+        }
     }
 
     private func installEditMenu() {
@@ -402,7 +478,8 @@ private final class AppController: NSObject, NSApplicationDelegate, NSWindowDele
         let wasHiding = isHiding
         if needsFrame {
             let now = ContinuousClock.now
-            if startFreshIfIdle, lastOpened.map({ $0.duration(to: now) > .seconds(300) }) ?? true {
+            if startFreshIfIdle,
+               lastOpened.map({ $0.duration(to: now) > .seconds(300) }) ?? !store.restoredUpdateDrafts {
                 store.newChat()
             }
             lastOpened = now
@@ -569,6 +646,7 @@ private struct ChatView: View {
     let shortcuts: () -> Void
     let editShortcut: () -> Void
     let announceOpened: () -> Void
+    let checkForUpdates: () -> Void
     let chooseAppearance: (PanelAppearance) -> Void
 
     private enum Input: Hashable { case composer, key }
@@ -818,6 +896,7 @@ private struct ChatView: View {
             Button { open(.settings) } label: { Label("Settings", systemImage: "ellipsis") }
                 .popover(isPresented: menuShown(.settings), arrowEdge: .bottom) {
                     SettingsMenu(loginEnabled: SMAppService.mainApp.status == .enabled,
+                                 updateStatus: presentation.updateStatus,
                                  appearance: presentation.appearance, accent: accent) {
                         dismissMenu {
                             store.keyDraft = ""
@@ -842,6 +921,8 @@ private struct ChatView: View {
                         }
                     } chooseAppearance: { choice in
                         dismissMenu { chooseAppearance(choice) }
+                    } update: {
+                        dismissMenu { checkForUpdates() }
                     } quit: {
                         NSApp.terminate(nil)
                     }
@@ -1239,6 +1320,7 @@ private struct OpenCodeMenu: View {
 
 private struct SettingsMenu: View {
     let loginEnabled: Bool
+    let updateStatus: String?
     let appearance: PanelAppearance
     let accent: Color
     let apiKey: () -> Void
@@ -1246,6 +1328,7 @@ private struct SettingsMenu: View {
     let workspace: () -> Void
     let login: () -> Void
     let chooseAppearance: (PanelAppearance) -> Void
+    let update: () -> Void
     let quit: () -> Void
 
     @ObservedObject private var hover = MenuRowHover()
@@ -1270,6 +1353,8 @@ private struct SettingsMenu: View {
                 }
             }
             separator
+            row(updateStatus ?? "Check for Updates…", symbol: "arrow.trianglehead.clockwise", id: "update", action: update)
+                .disabled(updateStatus != nil)
             row("Quit SpaceDS", symbol: "power", id: "quit", action: quit)
         }
         .padding(6)
