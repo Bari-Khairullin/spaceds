@@ -195,8 +195,8 @@ above the answer.
 | Mode | What it does |
 | --- | --- |
 | **Style** (`⌘1`) | Rewrites the source so it sounds natural and human, preserving its meaning, facts, intent, and the author's voice; removes filler, stock phrases, and AI clichés such as the “not just X, it’s Y” frame |
-| **Translate** (`⌘2`) | Translates Russian into English and other languages into Russian |
-| **Explain** (`⌘3`) | Explains the essential meaning briefly in the source's language; leads with the core idea and avoids restating or padding |
+| **Translate** (`⌘2`) | Translates Russian into English and other languages into Russian; a clearly misspelled word is shown with its corrected spelling first |
+| **Explain** (`⌘3`) | Explains the essential meaning briefly in the source's language; leads with the core idea and avoids restating or padding; a clearly misspelled word is named correctly first |
 | **Search** (`⌘4`) | Searches live and reads the result pages, then answers from their content; the clickable source links appear above the answer |
 
 Web search through DeepSeek is billed separately: a successful search with
