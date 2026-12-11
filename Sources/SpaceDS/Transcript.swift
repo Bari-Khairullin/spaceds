@@ -32,57 +32,75 @@ struct Transcript: NSViewRepresentable {
                   ProcessInfo.processInfo.systemUptime - sent.time < 1 else { return nil }
             return sent.id
         }
-        let snapshot = Snapshot(id: chat.id, turns: chat.turns, live: live,
-                                flightID: flightID, transferID: transferID)
-        guard let data = try? JSONEncoder().encode(snapshot),
-              let payload = String(data: data, encoding: .utf8) else { return }
-        context.coordinator.submit(payload, to: view)
+        context.coordinator.submit(Snapshot(id: chat.id, turns: chat.turns, live: live,
+                                            flightID: flightID, transferID: transferID), to: view)
     }
 
-    private struct Snapshot: Encodable {
+    fileprivate struct Snapshot {
         let id: UUID
         let turns: [Turn]
         let live: String?
         let flightID: UUID?
         let transferID: UUID?
 
-        func encode(to encoder: Encoder) throws {
-            var values = encoder.container(keyedBy: CodingKeys.self)
-            try values.encode(id, forKey: .id)
-            try values.encode(turns.map { turn in
+        fileprivate var visible: VisibleSnapshot {
+            VisibleSnapshot(id: id, turns: turns.map { turn in
                 VisibleTurn(id: turn.id, question: turn.question, answer: turn.answer, citations: turn.citations,
                             files: (turn.files ?? []).map { VisibleFile(name: $0.name, path: $0.path) },
                             search: turn.mode == .search,
                             attachments: (turn.attachments ?? []).map {
                                 VisibleAttachment(name: $0.name, pasted: $0.pasted)
                             })
-            }, forKey: .turns)
-            try values.encode(live, forKey: .live)
-            try values.encodeIfPresent(flightID, forKey: .flightID)
-            try values.encodeIfPresent(transferID, forKey: .transferID)
+            }, live: live, flightID: flightID, transferID: transferID)
         }
+    }
 
-        private enum CodingKeys: String, CodingKey { case id, turns, live, flightID, transferID }
+    fileprivate struct VisibleSnapshot: Equatable {
+        let id: UUID
+        let turns: [VisibleTurn]
+        let live: String?
+        let flightID: UUID?
+        let transferID: UUID?
 
-        private struct VisibleTurn: Encodable {
-            let id: UUID
-            let question: String
-            let answer: String?
-            let citations: [Citation]
-            let files: [VisibleFile]
-            let search: Bool
-            let attachments: [VisibleAttachment]
+        func patch(after previous: Self?) -> Patch {
+            var start = 0
+            if let previous, id == previous.id {
+                // The latest article owns the streaming status and transition animations.
+                let limit = min(turns.count, previous.turns.count) - 1
+                while start < limit, turns[start] == previous.turns[start] { start += 1 }
+            }
+            return Patch(id: id, start: start, turns: Array(turns[start...]), live: live,
+                         flightID: flightID, transferID: transferID)
         }
+    }
 
-        private struct VisibleFile: Encodable {
-            let name: String
-            let path: String
-        }
+    fileprivate struct Patch: Encodable {
+        let id: UUID
+        let start: Int
+        let turns: [VisibleTurn]
+        let live: String?
+        let flightID: UUID?
+        let transferID: UUID?
+    }
 
-        private struct VisibleAttachment: Encodable {
-            let name: String
-            let pasted: Bool
-        }
+    fileprivate struct VisibleTurn: Encodable, Equatable {
+        let id: UUID
+        let question: String
+        let answer: String?
+        let citations: [Citation]
+        let files: [VisibleFile]
+        let search: Bool
+        let attachments: [VisibleAttachment]
+    }
+
+    fileprivate struct VisibleFile: Encodable, Equatable {
+        let name: String
+        let path: String
+    }
+
+    fileprivate struct VisibleAttachment: Encodable, Equatable {
+        let name: String
+        let pasted: Bool
     }
 
     final class Coordinator: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
@@ -125,31 +143,58 @@ struct Transcript: NSViewRepresentable {
                 break
             }
         }
-        private var pending: String?
-        private var rendered: String?
+        private var pending: Snapshot?
+        private var rendered: VisibleSnapshot?
         private var ready = false
         private var scheduled = false
+        private var rendering = false
 
-        func submit(_ payload: String, to view: WKWebView) {
-            pending = payload
+        fileprivate func submit(_ snapshot: Snapshot, to view: WKWebView) {
+            pending = snapshot
+            scheduleRender(to: view)
+        }
+
+        private func scheduleRender(to view: WKWebView) {
             guard ready, !scheduled else { return }
             scheduled = true
             DispatchQueue.main.asyncAfter(deadline: .now() + .milliseconds(48)) { [weak self, weak view] in
                 guard let self, let view else { return }
                 self.scheduled = false
-                guard let pending = self.pending, pending != self.rendered else { return }
-                self.rendered = pending
-                view.callAsyncJavaScript(
-                    "render(JSON.parse(payload))", arguments: ["payload": pending],
-                    in: nil, in: .page, completionHandler: nil
-                )
+                self.renderPending(to: view)
+            }
+        }
+
+        private func renderPending(to view: WKWebView) {
+            guard ready, !rendering, let pending else { return }
+            let snapshot = pending.visible
+            guard snapshot != rendered else { return }
+            guard let data = try? JSONEncoder().encode(snapshot.patch(after: rendered)) else { return }
+            let payload = String(decoding: data, as: UTF8.self)
+            rendering = true
+            view.callAsyncJavaScript("render(JSON.parse(payload))", arguments: ["payload": payload],
+                                     in: nil, in: .page) { [weak self, weak view] result in
+                guard let self, let view else { return }
+                self.rendering = false
+                if case .success = result, self.ready {
+                    self.rendered = snapshot
+                } else {
+                    self.rendered = nil
+                }
+                // If the throttle expired while WebKit was busy, send the newest state now.
+                if !self.scheduled, case .success = result { self.renderPending(to: view) }
             }
         }
 
         func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
             ready = true
             rendered = nil
-            if let pending { submit(pending, to: webView) }
+            scheduleRender(to: webView)
+        }
+
+        func webViewWebContentProcessDidTerminate(_ webView: WKWebView) {
+            ready = false
+            rendered = nil
+            webView.reload()
         }
 
         func webView(_ webView: WKWebView, decidePolicyFor action: WKNavigationAction,

@@ -9,6 +9,13 @@ struct Attachment: Codable, Identifiable {
     var pasted = false
     var name: String { pasted ? "Pasted image" : URL(fileURLWithPath: path).lastPathComponent }
 
+    func thumbnail(maxPixels: Int) -> NSImage? {
+        guard let image = LocalFiles.imageThumbnail(URL(fileURLWithPath: path), maxPixels: maxPixels) else {
+            return nil
+        }
+        return NSImage(cgImage: image, size: .zero)
+    }
+
     static func clipboardPNG(_ board: NSPasteboard) -> Data? {
         let rasterTypes: [NSPasteboard.PasteboardType] = [.png, .tiff, .init("public.jpeg"), .init("org.webmproject.webp")]
         let image = rasterTypes.lazy.compactMap { board.data(forType: $0).flatMap(NSImage.init(data:)) }.first
@@ -205,16 +212,23 @@ struct LocalFiles {
 
     static func imagePart(_ url: URL) throws -> [String: String]? {
         guard isImage(url) else { return nil }
-        guard let source = CGImageSourceCreateWithURL(url as CFURL, nil),
-              let image = CGImageSourceCreateThumbnailAtIndex(source, 0, [
-                kCGImageSourceCreateThumbnailFromImageAlways: true,
-                kCGImageSourceCreateThumbnailWithTransform: true,
-                kCGImageSourceThumbnailMaxPixelSize: 1600
-              ] as CFDictionary),
+        guard let image = imageThumbnail(url, maxPixels: 1600),
               let data = NSBitmapImageRep(cgImage: image).representation(using: .png, properties: [:]) else {
             throw AppError.message("Could not read “\(url.lastPathComponent)”. Attach it again.")
         }
         return ["type": "input_image", "image_url": "data:image/png;base64," + data.base64EncodedString()]
+    }
+
+    static func imageThumbnail(_ url: URL, maxPixels: Int) -> CGImage? {
+        guard let source = CGImageSourceCreateWithURL(url as CFURL,
+                                                       [kCGImageSourceShouldCache: false] as CFDictionary) else {
+            return nil
+        }
+        return CGImageSourceCreateThumbnailAtIndex(source, 0, [
+            kCGImageSourceCreateThumbnailFromImageAlways: true,
+            kCGImageSourceCreateThumbnailWithTransform: true,
+            kCGImageSourceThumbnailMaxPixelSize: maxPixels
+        ] as CFDictionary)
     }
 
     static func extract(_ url: URL) throws -> String {

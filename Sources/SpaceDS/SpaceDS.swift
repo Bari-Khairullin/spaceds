@@ -545,6 +545,23 @@ private struct ModeBounds: PreferenceKey {
     }
 }
 
+private struct AttachmentPreview: View, Equatable {
+    let attachment: Attachment
+    @Environment(\.displayScale) private var displayScale
+
+    static func == (lhs: Self, rhs: Self) -> Bool {
+        lhs.attachment.path == rhs.attachment.path && lhs.attachment.pasted == rhs.attachment.pasted
+    }
+
+    var body: some View {
+        if attachment.pasted, let image = attachment.thumbnail(maxPixels: Int(ceil(32 * displayScale))) {
+            Image(nsImage: image).resizable().scaledToFit().frame(width: 32, height: 28)
+        } else {
+            Text(attachment.name).lineLimit(1).frame(maxWidth: 150).help(attachment.path)
+        }
+    }
+}
+
 private struct ChatView: View {
     @ObservedObject var store: ChatStore
     @ObservedObject var presentation: PanelPresentation
@@ -984,11 +1001,7 @@ private struct ChatView: View {
                 HStack {
                     ForEach(store.attachments) { item in
                         HStack(spacing: 5) {
-                            if item.pasted, let image = NSImage(contentsOfFile: item.path) {
-                                Image(nsImage: image).resizable().scaledToFit().frame(width: 32, height: 28)
-                            } else {
-                                Text(item.name).lineLimit(1).frame(maxWidth: 150).help(item.path)
-                            }
+                            AttachmentPreview(attachment: item).equatable()
                             Button {
                                 store.attachmentDrafts[store.draftID]?.removeAll { $0.id == item.id }
                             } label: { Image(systemName: "xmark.circle.fill") }

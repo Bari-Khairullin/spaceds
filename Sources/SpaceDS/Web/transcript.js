@@ -52,7 +52,7 @@ function inline(parent, text) {
     const tokens = /`([^`\n]+)`|\$([^$\n]+)\$|\\\((.+?)\\\)|\*\*(.+?)\*\*|\*([^*\n]+)\*|\[([^\]\n]+)\]\((https?:\/\/[^\s)]+)\)|(https?:\/\/[^\s<>]+)/g;
     let offset = 0;
     for (const match of text.matchAll(tokens)) {
-        parent.append(text.slice(offset, match.index));
+        if (match.index > offset) parent.append(text.slice(offset, match.index));
         if (match[1]) element("code", parent, match[1]);
         else if (match[2] || match[3]) formula(parent, match[2] ?? match[3], false);
         else if (match[4]) inline(element("strong", parent), match[4]);
@@ -61,12 +61,12 @@ function inline(parent, text) {
             if (!link(parent, match[6], match[7])) parent.append(match[0]);
         } else {
             const url = match[8].replace(/[.,;:!?]+$/, "");
-            if (link(parent, url, url)) parent.append(match[8].slice(url.length));
-            else parent.append(match[0]);
+            if (!link(parent, url, url)) parent.append(match[0]);
+            else if (url.length < match[8].length) parent.append(match[8].slice(url.length));
         }
         offset = match.index + match[0].length;
     }
-    parent.append(text.slice(offset));
+    if (offset < text.length) parent.append(text.slice(offset));
 }
 
 function formula(parent, source, displayMode) {
@@ -87,14 +87,18 @@ function markdown(parent, text, complete) {
             element("code", element("pre", parent), match[2]);
             const language = /^ *```(python|py|latex|tex)\s*$/i.exec(match[1].split("\n")[0])?.[1].toLowerCase();
             if (complete && language && /\n *```[ \t]*$/.test(match[1])) {
-                const button = element("button", parent, "Save Script");
-                button.onclick = () => window.webkit.messageHandlers.saveScript.postMessage({language, source: match[2]});
+                saveScriptButton(parent, language, match[2]);
             }
         }
         else formula(parent, match[3] ?? match[4], true);
         offset = match.index + match[0].length;
     }
     prose(parent, text.slice(offset));
+}
+
+function saveScriptButton(parent, language, source) {
+    const button = element("button", parent, "Save Script");
+    button.onclick = () => window.webkit.messageHandlers.saveScript.postMessage({language, source});
 }
 
 function prose(parent, text) {
@@ -261,7 +265,7 @@ function render(snapshot) {
     lastStreaming = generating;
     chatID = snapshot.id;
     lastTurnID = lastTurn?.id;
-    transcript.replaceChildren();
+    while (transcript.childElementCount > snapshot.start) transcript.lastElementChild.remove();
 
     for (const [index, turn] of snapshot.turns.entries()) {
         const article = element("article", transcript);
