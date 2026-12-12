@@ -227,7 +227,7 @@ private final class AppController: NSObject, NSApplicationDelegate, NSWindowDele
 
     private func installStatusMenu() {
         let item = NSStatusBar.system.statusItem(withLength: NSStatusItem.squareLength)
-        item.button?.image = NSImage(systemSymbolName: "sparkle", accessibilityDescription: "SpaceDS")
+        item.button?.image = SpaceDSEmblem.menuIcon
         item.button?.toolTip = "SpaceDS"
         let menu = NSMenu(title: "SpaceDS")
         func add(_ title: String, _ action: Selector, shortcut: String = "") {
@@ -729,7 +729,7 @@ private struct ChatView: View {
                                         .accessibilityHidden(true)
                                 }
                                 Text(store.model.displayName)
-                                    .foregroundStyle(.primary)
+                                    .foregroundStyle(Color(nsColor: .labelColor))
                                     .lineLimit(1)
                                 Image(systemName: "chevron.down")
                                     .font(.system(size: 8, weight: .semibold))
@@ -763,7 +763,7 @@ private struct ChatView: View {
                                     }
                                     Text(effortName(store.effort))
                                 }
-                                .foregroundStyle(.primary)
+                                .foregroundStyle(Color(nsColor: .labelColor))
                                 Image(systemName: "chevron.down")
                                     .font(.system(size: 8, weight: .semibold))
                                     .foregroundStyle(Color.secondary.opacity(hover.effort ? 1 : 0.7))
@@ -788,10 +788,10 @@ private struct ChatView: View {
                     .animation(reduceMotion ? nil : .easeOut(duration: 0.12), value: hover.model)
                     .animation(reduceMotion ? nil : .easeOut(duration: 0.12), value: hover.effort)
                     .padding(.horizontal, 12)
-                    .frame(height: 41)
+                    .frame(height: 38)
                     .glassEffect()
                 } else {
-                    Label("SpaceDS", systemImage: "sparkle")
+                    Label { Text("SpaceDS") } icon: { Image(nsImage: SpaceDSEmblem.menuIcon) }
                         .font(.system(size: 13, weight: .semibold))
                         .padding(.leading, 8)
                 }
@@ -799,8 +799,8 @@ private struct ChatView: View {
                 toolbarActions
             }
             .padding(.horizontal, 18)
-            .padding(.top, 16)
-            .padding(.bottom, 10)
+            .padding(.top, 14)
+            .padding(.bottom, 8)
             if let error = store.storageError {
                 Text(error).font(.caption).foregroundStyle(.red).padding(6)
             }
@@ -816,7 +816,7 @@ private struct ChatView: View {
                 }
             } else {
                 conversation
-                VStack(alignment: .leading, spacing: 9) {
+                VStack(alignment: .leading, spacing: 5) {
                     modePicker
                     attachmentControls
                     composer
@@ -877,6 +877,7 @@ private struct ChatView: View {
                 Button { store.move(1) } label: { Label("Next Chat", systemImage: "chevron.right") }
                     .disabled(store.selected == nil)
                     .help("Next Chat (⌥ →)")
+                Rectangle().fill(hairline).frame(width: 1, height: 15).padding(.horizontal, 3)
                 Button { store.newChat(); announceOpened() } label: { Label("New Chat", systemImage: "square.and.pencil") }
                     .help("New Chat (⌘ N)")
                 Button { open(.openCode) } label: { Label("Open Chat in OpenCode", systemImage: "terminal") }
@@ -937,7 +938,7 @@ private struct ChatView: View {
 
     private var keyEditor: some View {
         VStack(spacing: 22) {
-            SpaceDSEmblem()
+            SpaceDSEmblem(width: 114)
             VStack(alignment: .leading, spacing: 12) {
                 Text("DeepSeek API Key").font(.title2.weight(.semibold))
                 SecureField("Enter API key", text: $store.keyDraft)
@@ -983,19 +984,18 @@ private struct ChatView: View {
                 .allowsHitTesting(!isEmpty)
                 .accessibilityHidden(isEmpty)
             FreshChatLight(opening: presentation.freshOpening)
-            VStack(spacing: 17) {
-                SpaceDSEmblem()
-                Text("SpaceDS")
-                    .font(.system(size: 32, weight: .semibold))
-                    .tracking(-1.3)
+            if isEmpty {
+                VStack(spacing: 8) {
+                    SpaceDSEmblem()
+                    Text("SpaceDS")
+                        .font(.system(size: 30, weight: .semibold))
+                        .tracking(-1)
+                }
+                .allowsHitTesting(false)
+                .transition(.opacity)
             }
-            .offset(y: !isEmpty && !reduceMotion ? 6 : 0)
-            .opacity(isEmpty ? 1 : 0)
-            .animation(reduceMotion ? nil : (isEmpty ? .smooth(duration: 0.34).delay(0.11) :
-                .easeOut(duration: 0.10)), value: isEmpty)
-            .allowsHitTesting(false)
-            .accessibilityHidden(!isEmpty)
         }
+        .animation(reduceMotion ? nil : .easeOut(duration: isEmpty ? 0.28 : 0.12), value: isEmpty)
         .frame(maxWidth: .infinity, maxHeight: .infinity)
         if !isEmpty {
             if let error = store.errors[chat.id] {
@@ -1015,6 +1015,7 @@ private struct ChatView: View {
     private var modePicker: some View {
         ViewThatFits(in: .horizontal) {
             modeTrack(expanded: true)
+            modeTrack(expanded: false)
             ScrollView(.horizontal) { modeTrack(expanded: false) }
                 .scrollIndicators(.hidden)
         }
@@ -1022,7 +1023,6 @@ private struct ChatView: View {
 
     private func modeTrack(expanded: Bool) -> some View {
         let selection = currentMode
-        let track = RoundedRectangle(cornerRadius: ComposerGeometry.trackRadius)
         return HStack(spacing: 2) {
             ForEach(Array(PromptMode.allCases.enumerated()), id: \.element) { index, mode in
                 let selected = selection == mode
@@ -1031,16 +1031,20 @@ private struct ChatView: View {
                     focus = .composer
                 } label: {
                     HStack(spacing: 5) {
-                        Text("⌘\(index + 1)")
-                            .font(.system(size: 11, weight: .semibold, design: .rounded))
-                            .foregroundStyle(.secondary)
                         Image(systemName: mode.symbol)
+                            .symbolRenderingMode(.monochrome)
+                            .foregroundStyle(selected ? Color.accentColor : Color(nsColor: .labelColor))
                         Text(mode.rawValue)
+                        if expanded {
+                            Text("⌘\(index + 1)")
+                                .font(.system(size: 10.5, weight: .medium, design: .rounded))
+                                .foregroundStyle(Color.primary.opacity(0.61))
+                        }
                     }
-                    .font(.system(size: 12, weight: .semibold))
+                    .font(.system(size: 12, weight: .medium))
                     .fixedSize(horizontal: true, vertical: false)
-                    .padding(.horizontal, 8)
-                    .frame(maxWidth: expanded ? .infinity : nil, minHeight: 30)
+                    .padding(.horizontal, 5)
+                    .frame(maxWidth: .infinity, minHeight: 30)
                 }
                 .buttonStyle(PanelChipStyle(selected: selected))
                 .help("\(mode.rawValue) (⌘\(index + 1))")
@@ -1048,7 +1052,7 @@ private struct ChatView: View {
                 .anchorPreference(key: ModeBounds.self, value: .bounds) { [mode: $0] }
             }
         }
-        .padding(4)
+        .padding(.horizontal, 2)
         .backgroundPreferenceValue(ModeBounds.self) { bounds in
             GeometryReader { geometry in
                 if let selection, let anchor = bounds[selection] {
@@ -1062,7 +1066,6 @@ private struct ChatView: View {
             .allowsHitTesting(false)
             .accessibilityHidden(true)
         }
-        .background { PanelInsetSurface(shape: track) }
         .animation(reduceMotion ? nil : .smooth(duration: 0.30), value: selection)
     }
 
@@ -1125,18 +1128,17 @@ private struct ChatView: View {
             .padding(.vertical, 10)
 
             Button(action: sendMessage) {
-                Image(systemName: "return")
-                    .font(.system(size: 12.5, weight: .semibold))
+                Image(systemName: "arrow.up")
+                    .font(.system(size: 15, weight: .bold))
             }
             .buttonStyle(PanelSendStyle(enabled: canSend, sentID: store.sentTurn?.id))
             .help("Send (↵)")
             .accessibilityLabel("Send")
             .disabled(!canSend)
         }
-        .padding(4)
-        .background {
-            PanelInsetSurface(shape: RoundedRectangle(cornerRadius: ComposerGeometry.trackRadius))
-        }
+        .padding(.horizontal, 7)
+        .padding(.vertical, 3)
+        .background { ComposerSurface(focused: focus == .composer) }
     }
 
     private var canSend: Bool {

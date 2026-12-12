@@ -1,8 +1,9 @@
 import Foundation
 
 struct RimMotion {
-    private static let idleSpeed = 4.0
+    private static let idleSpeed = 0.0
     private static let responseSpeed = 31.0
+    static let coastDuration = 1.25
     static let welcomeDuration = 0.68
 
     private var start: TimeInterval
@@ -25,7 +26,7 @@ struct RimMotion {
         startSpeed = current.speed
         targetSpeed = nextSpeed
         start = time
-        duration = responding ? 0.48 : 1.25
+        duration = responding ? 0.48 : Self.coastDuration
     }
 
     mutating func welcome(at time: TimeInterval) {

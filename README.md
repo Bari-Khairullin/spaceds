@@ -15,7 +15,7 @@
 </p>
 
 <p align="center">
-  <img src="https://github.com/Bari-Khairullin/spaceds/releases/download/readme-preview/spaceds-preview.png?v=b075c9815c0cbc9d" alt="SpaceDS chat panel" width="760">
+  <img src="https://github.com/Bari-Khairullin/spaceds/releases/download/readme-preview/spaceds-preview.png?v=bf0ee3ca209f32ee" alt="SpaceDS chat panel" width="760">
 </p>
 
 ## When you need it
@@ -47,20 +47,19 @@ SpaceDS puts a compact chat panel one keyboard shortcut away. It talks to the
 streams answers into a native macOS panel, renders Markdown and LaTeX, and keeps
 your conversation history on your Mac.
 
-The app lives in the menu bar (no Dock icon) and is designed to be summoned,
-used, and dismissed without leaving the current app.
+Look for the whale and star in the menu bar. SpaceDS has no Dock icon.
+You can open, use, and dismiss the panel without leaving the current app.
 
 ## Features
 
 - **Global panel** — press `⌥ Space` to show or hide SpaceDS from any app. The
   floating panel is up to 520 × 520 points and focuses the composer on open.
-- **Liquid Glass** — the panel follows the system appearance and accent color.
-  Choose System, Light, or Dark in the settings menu.
-  Soft light drifts slowly along the window edge and quickens while an answer is
-  generated. A soft flash marks the transition to a fresh chat. Questions and
-  replies appear as translucent bubbles. Draft text moves from the composer
-  into the conversation on send. The panel respects Reduce Motion,
-  Reduce Transparency, and Increase Contrast.
+- **Liquid Glass** — the panel follows the system appearance. Choose
+  System, Light, or Dark in the settings menu. The composer uses
+  your macOS accent color. The window edge lights up briefly for a fresh chat,
+  moves while an answer is generated, and settles when idle. Draft text moves
+  from the composer into the conversation on send. The panel respects Reduce
+  Motion, Reduce Transparency, and Increase Contrast.
 - **Works over full-screen apps** — the panel appears above apps in full-screen
   mode and follows you to the active Space, so you can use it without leaving
   what you are doing.
