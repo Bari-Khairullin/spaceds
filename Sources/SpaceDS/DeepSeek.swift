@@ -1,4 +1,24 @@
+import Combine
 import Foundation
+
+/// Only the transcript displaying this request needs per-delta notifications.
+@MainActor
+final class LiveReply {
+    private(set) var text = ""
+    let changes = PassthroughSubject<Void, Never>()
+
+    func append(_ delta: String) {
+        guard !delta.isEmpty else { return }
+        text += delta
+        changes.send()
+    }
+
+    func reset() {
+        guard !text.isEmpty else { return }
+        text = ""
+        changes.send()
+    }
+}
 
 enum TokenFile {
     static let name = "api-key.txt"
@@ -153,7 +173,7 @@ enum DeepSeek {
     }
 
     @MainActor
-    static func answer(key: String, model: String, effort: String, input: [[String: Any]], mode: PromptMode? = nil, question: String, alternate: Bool = false, local: LocalFiles, reportFileError: (String) -> Void, update: (String) -> Void) async throws -> (String, [Citation], [WrittenFile], Data, Usage?) {
+    static func answer(key: String, model: String, effort: String, input: [[String: Any]], mode: PromptMode? = nil, question: String, alternate: Bool = false, local: LocalFiles, reply: LiveReply, reportFileError: (String) -> Void) async throws -> (String, [Citation], [WrittenFile], Data, Usage?) {
         let effectiveMode = mode == .search && question.isEmpty ? nil : mode
         let results = effectiveMode == .search ? try await search(question, key: key) : []
         let canWrite = LocalFiles.writingEnabled && effectiveMode?.transformsText != true
@@ -217,6 +237,8 @@ enum DeepSeek {
         var totalUsage: Usage?
         var written: [WrittenFile] = []
         var calls = 0
+        // Regeneration keeps the previous answer visible until its replacement is complete.
+        let stream = alternate ? LiveReply() : reply
         for _ in 0..<8 {
             var request = request("responses", key: key)
             request.httpMethod = "POST"
@@ -244,7 +266,6 @@ enum DeepSeek {
             }
 
             var requestedContinuation = false
-            var visible = ""
             var eventData: [String] = []
             var eventType: String?
             events: for try await line in bytes.lines {
@@ -260,8 +281,7 @@ enum DeepSeek {
                 eventData.removeAll(keepingCapacity: true)
                 switch (event["type"] as? String) ?? eventType {
                 case "response.output_text.delta":
-                    visible += event["delta"] as? String ?? ""
-                    update(visible)
+                    stream.append(event["delta"] as? String ?? "")
                 case "response.completed":
                     guard let response = event["response"] as? [String: Any],
                           let output = response["output"] as? [[String: Any]] else {
@@ -296,7 +316,7 @@ enum DeepSeek {
                             }
                             messages.append(["type": "function_call_output", "call_id": id, "output": result.parts])
                         }
-                        update("")
+                        stream.reset()
                         requestedContinuation = true
                         break events
                     }
@@ -309,7 +329,7 @@ enum DeepSeek {
                             guard let url = annotation["url"] as? String else { return nil }
                             return Citation(title: (annotation["title"] as? String).flatMap { $0.isEmpty ? nil : $0 } ?? url, url: url)
                         }
-                    let text = finalText.isEmpty ? visible : finalText
+                    let text = finalText.isEmpty ? stream.text : finalText
                     guard !text.isEmpty else { throw AppError.message("DeepSeek returned an empty response.") }
                     let sources = results.isEmpty ? citations : results.map(\.citation)
                     return (text, sources, written, try JSONSerialization.data(withJSONObject: output),

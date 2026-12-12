@@ -16,7 +16,12 @@ struct Turn: Codable, Identifiable {
 
 struct Chat: Codable, Identifiable {
     var id = UUID()
-    var turns: [Turn] = []
+    var turns: [Turn] = [] {
+        didSet { turnsRevision = UUID() }
+    }
+    // Only the renderer needs this identity. Keep it out of saved history.
+    private(set) var turnsRevision: UUID?
+    private enum CodingKeys: CodingKey { case id, turns, projectDirectory, fileFolder }
     var projectDirectory: String?
     var fileFolder: String?
 }
@@ -27,7 +32,7 @@ final class ChatStore: ObservableObject {
     @Published var selected: UUID?
     @Published var modes: [UUID: PromptMode] = [:]
     @Published var drafts: [UUID: String] = [:]
-    @Published var live: [UUID: String] = [:]
+    @Published private(set) var live: [UUID: LiveReply] = [:]
     @Published private(set) var sentTurn: (id: UUID, time: TimeInterval)?
     @Published var errors: [UUID: String] = [:]
     @Published var storageError: String?
@@ -339,7 +344,6 @@ final class ChatStore: ObservableObject {
         attachmentDrafts[draftID] = nil
         chats[index].turns.append(turn)
         sentTurn = (turn.id, ProcessInfo.processInfo.systemUptime)
-        save()
         request(chatID: chats[index].id, key: key, model: modelID, effort: effort)
     }
 
@@ -363,7 +367,8 @@ final class ChatStore: ObservableObject {
             if alternate { chats[index].turns[position].files = nil }
             save()
         }
-        live[chatID] = ""
+        let reply = LiveReply()
+        live[chatID] = reply
         errors[chatID] = nil
         Task {
             defer { live[chatID] = nil }
@@ -411,11 +416,9 @@ final class ChatStore: ObservableObject {
                 let (answer, citations, files, output, usage) = try await DeepSeek.answer(key: key, model: model, effort: effort, input: input, mode: turn.mode, question: turn.question, alternate: alternate,
                     local: LocalFiles(folder: chat.fileFolder, attachments: context.flatMap { $0.attachments ?? [] }.filter { !$0.pasted },
                                       workspace: Workspace.root.appending(path: "Generated/\(chatID.uuidString)", directoryHint: .isDirectory)),
-                    reportFileError: { message in
+                    reply: reply, reportFileError: { message in
                         errors[chatID] = [errors[chatID], message].compactMap { $0 }.joined(separator: "\n")
-                    }) {
-                    if !alternate { live[chatID] = $0 }
-                }
+                    })
                 guard let index = chats.firstIndex(where: { $0.id == chatID }),
                       let position = chats[index].turns.firstIndex(where: { $0.id == turn.id }) else { return }
                 chats[index].turns[position].answer = answer

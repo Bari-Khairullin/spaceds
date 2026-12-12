@@ -67,12 +67,13 @@ used, and dismissed without leaving the current app.
 - **Streaming answers** — replies ease into view after the outgoing message
   lands. The transcript scrolls
   smoothly until your latest message reaches the top of the panel. Scrolling
-  yourself pauses automatic following for the current response.
+  yourself pauses automatic following for the current response. If you hide
+  the panel, the answer continues to arrive. Rendering resumes when you reopen it.
 - **Model and reasoning control** — pick a model from `/models` and choose one of
   the reasoning effort levels that model supports. Press `⌥ ↑` or `⌥ ↓` to step
   through the levels without opening the menu.
 - **Markdown and LaTeX** — rendered locally in `WKWebView` with KaTeX. Inline and
-  display math, code blocks, tables, quotes, and clickable sources.
+  display math, code blocks with language labels, quotes, and clickable sources.
 - **Web search and page reading** — DeepSeek's server-side `deepseek_web_search`
   and `deepseek_read_url` tools supply current facts and cited sources.
 - **Prompt modes** — Style, Translate, Explain, and Search. Press `⌘1`–`⌘4` to

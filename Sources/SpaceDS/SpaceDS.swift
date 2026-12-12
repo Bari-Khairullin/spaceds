@@ -972,7 +972,8 @@ private struct ChatView: View {
         let chat = store.chat ?? Chat(id: store.draftID)
         let isEmpty = chat.turns.isEmpty
         ZStack {
-            Transcript(chat: chat, live: store.live[chat.id], sentTurn: store.sentTurn,
+            Transcript(chat: chat, live: store.live[chat.id], presented: presentation.isVisible,
+                       sentTurn: store.sentTurn,
                        transfer: messageTransfer, transferID: messageTransfer.draft?.id)
                 .onGeometryChange(for: CGRect.self) { geometry in
                     geometry.frame(in: .named(Self.panelSpace))

@@ -80,22 +80,66 @@ function formula(parent, source, displayMode) {
     }
 }
 
+// Keep the unchanged prefix in place, including KaTeX DOM and horizontal
+// scroll positions. Tokenize the whole input because a closing math delimiter
+// can change the interpretation of earlier paragraphs.
+const streamingBlocks = new WeakMap();
+
 function markdown(parent, text, complete) {
+    const previous = streamingBlocks.get(parent) ?? [];
+    const next = [];
+    let keeping = true;
+    function block(type, source, draw) {
+        const old = previous[next.length];
+        if (keeping && old?.type === type && old.source === source) {
+            next.push(old);
+            return;
+        }
+        if (keeping) {
+            keeping = false;
+            trim();
+        }
+        draw();
+        next.push({type, source, end: parent.childElementCount});
+    }
+    function trim() {
+        const count = next.at(-1)?.end ?? 0;
+        while (parent.childElementCount > count) parent.lastElementChild.remove();
+    }
+    function paragraphs(value) {
+        for (const paragraph of value.split(/\n(?:[ \t]*\n)+/)) {
+            if (paragraph.trim()) block("prose", paragraph, () => prose(parent, paragraph));
+        }
+    }
+
     const blocks = /(^ {0,3}```[^\n]*\n([\s\S]*?)(?:^ {0,3}```[ \t]*$|$(?![\s\S])))|\$\$([\s\S]+?)\$\$|\\\[([\s\S]+?)\\\]/gm;
     let offset = 0;
     for (const match of text.matchAll(blocks)) {
-        prose(parent, text.slice(offset, match.index));
+        paragraphs(text.slice(offset, match.index));
         if (match[1]) {
-            element("code", element("pre", parent), match[2]);
-            const language = /^ *```(python|py|latex|tex)\s*$/i.exec(match[1].split("\n")[0])?.[1].toLowerCase();
-            if (complete && language && /\n *```[ \t]*$/.test(match[1])) {
-                saveScriptButton(parent, language, match[2]);
-            }
+            block(complete ? "code" : "draft-code", match[1], () => {
+                const language = /^ *```([\w+#.-]{1,24})\s*$/i.exec(match[1].split("\n", 1)[0])?.[1];
+                const panel = element("div", parent);
+                panel.className = "code-panel";
+                if (language) {
+                    const bar = element("div", panel);
+                    bar.className = "code-bar";
+                    element("span", bar, language);
+                    if (complete && /^(python|py|latex|tex)$/i.test(language) && /\n *```[ \t]*$/.test(match[1])) {
+                        saveScriptButton(bar, language.toLowerCase(), match[2]);
+                    }
+                }
+                element("code", element("pre", panel), match[2]);
+            });
+        } else {
+            block("math", match[0], () => formula(parent, match[3] ?? match[4], true));
         }
-        else formula(parent, match[3] ?? match[4], true);
         offset = match.index + match[0].length;
     }
-    prose(parent, text.slice(offset));
+    paragraphs(text.slice(offset));
+    trim();
+    if (complete) streamingBlocks.delete(parent);
+    else streamingBlocks.set(parent, next);
 }
 
 function saveScriptButton(parent, language, source) {
@@ -242,6 +286,14 @@ function presentLatestReply() {
     }
 }
 
+// Keep just the active turn for Swift's text-only patches.
+let stream;
+function appendReply(delta) {
+    if (!stream) throw new Error("Missing streaming turn");
+    stream.live += delta;
+    render(stream);
+}
+
 function render(snapshot) {
     const scroller = document.scrollingElement;
     const previousOffset = scroller.scrollTop;
@@ -273,6 +325,10 @@ function render(snapshot) {
         visibleWaitingLabel = undefined;
     }
     lastStreaming = generating;
+    if (!generating) stream = undefined;
+    else if (snapshot !== stream) {
+        stream = {...snapshot, start: snapshot.start + snapshot.turns.length - 1, turns: [lastTurn]};
+    }
     chatID = snapshot.id;
     lastTurnID = lastTurn?.id;
     if (!retainedArticle) {
@@ -300,6 +356,14 @@ function render(snapshot) {
                 }
             }
         }
+        const latest = index === snapshot.turns.length - 1;
+        const streaming = latest && generating;
+        const text = turn.answer ?? (streaming ? snapshot.live : null);
+        const existing = retainedArticle?.querySelector(".reply-text");
+        if (existing && streaming && !turn.answer && text) {
+            markdown(existing, text, false);
+            continue;
+        }
         const answer = document.createElement("div");
         answer.className = "answer";
         const links = [];
@@ -324,11 +388,9 @@ function render(snapshot) {
             for (const anchor of links) sources.append(anchor);
         };
         if (turn.search) drawSources(true);
-        const latest = index === snapshot.turns.length - 1;
-        const streaming = latest && generating;
-        const text = turn.answer ?? (streaming ? snapshot.live : null);
         if (text) {
-            const body = element("div", answer);
+            const body = existing ?? document.createElement("div");
+            answer.append(body);
             body.className = "reply-text";
             markdown(body, text, Boolean(turn.answer));
         }
