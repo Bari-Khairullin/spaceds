@@ -130,7 +130,7 @@ private final class AppController: NSObject, NSApplicationDelegate, NSWindowDele
                             chooseAppearance: { [weak self] in self?.chooseAppearance($0) })
         if let screenshotOutput {
             presentation.isVisible = true
-            store.modes[store.draftID] = nil
+            store.modes[store.draftID] = .style
             ReadmeScreenshot.capture(panel: panel, content: chat, to: screenshotOutput)
             return
         }

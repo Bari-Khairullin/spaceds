@@ -27,7 +27,7 @@ enum ReadmeScreenshot {
             do {
                 let light = try await captureTheme(panel: panel, content: content, dark: false)
                 let dark = try await captureTheme(panel: panel, content: content, dark: true)
-                let bitmap = NSBitmapImageRep(cgImage: try sideBySide(light, dark))
+                let bitmap = NSBitmapImageRep(cgImage: try splitPreview(light, dark))
                 guard let png = bitmap.representation(using: .png, properties: [:]) else {
                     throw AppError.message("Could not encode the SpaceDS preview as PNG.")
                 }
@@ -65,15 +65,21 @@ enum ReadmeScreenshot {
         )
     }
 
-    private static func sideBySide(_ light: CGImage, _ dark: CGImage) throws -> CGImage {
+    private static func splitPreview(_ light: CGImage, _ dark: CGImage) throws -> CGImage {
         guard let space = CGColorSpace(name: CGColorSpace.sRGB),
-              let canvas = CGContext(data: nil, width: light.width + dark.width, height: max(light.height, dark.height),
+              let canvas = CGContext(data: nil, width: light.width, height: light.height,
                                      bitsPerComponent: 8, bytesPerRow: 0, space: space,
                                      bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else {
             throw AppError.message("Could not assemble the appearance preview.")
         }
-        canvas.draw(light, in: CGRect(x: 0, y: 0, width: light.width, height: light.height))
-        canvas.draw(dark, in: CGRect(x: light.width, y: 0, width: dark.width, height: dark.height))
+        let bounds = CGRect(x: 0, y: 0, width: light.width, height: light.height)
+        let halves = bounds.divided(atDistance: bounds.midX, from: .minXEdge)
+        for (image, half) in [(light, halves.slice), (dark, halves.remainder)] {
+            canvas.saveGState()
+            canvas.clip(to: half)
+            canvas.draw(image, in: bounds)
+            canvas.restoreGState()
+        }
         guard let image = canvas.makeImage() else {
             throw AppError.message("Could not assemble the appearance preview.")
         }

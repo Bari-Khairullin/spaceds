@@ -15,7 +15,7 @@
 </p>
 
 <p align="center">
-  <img src="https://github.com/Bari-Khairullin/spaceds/releases/download/readme-preview/spaceds-preview.png?v=1886e06f907664a4" alt="SpaceDS chat panel" width="760">
+  <img src="https://github.com/Bari-Khairullin/spaceds/releases/download/readme-preview/spaceds-preview.png?v=2653d93dad9de268" alt="SpaceDS with Style selected, light on the left and dark on the right" width="584">
 </p>
 
 ## When you need it
@@ -128,8 +128,8 @@ workflow artifact. Pushing a version tag such as `v0.3.0` stamps that version in
 the app and publishes the ZIP as a stable GitHub release.
 
 Run `sh scripts/readme-screenshot.sh` in a macOS desktop session to generate
-`dist/spaceds-preview.png`. The preview shows the same chat in light and dark
-appearance side by side, with the prompt modes off.
+`dist/spaceds-preview.png`. The preview shows one panel with Style selected,
+using light appearance on the left and dark appearance on the right.
 
 ### Gatekeeper
 
