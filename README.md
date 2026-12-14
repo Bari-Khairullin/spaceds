@@ -15,7 +15,7 @@
 </p>
 
 <p align="center">
-  <img src="https://github.com/Bari-Khairullin/spaceds/releases/download/readme-preview/spaceds-preview.png?v=bf0ee3ca209f32ee" alt="SpaceDS chat panel" width="760">
+  <img src="https://github.com/Bari-Khairullin/spaceds/releases/download/readme-preview/spaceds-preview.png?v=1886e06f907664a4" alt="SpaceDS chat panel" width="760">
 </p>
 
 ## When you need it
@@ -72,7 +72,11 @@ You can open, use, and dismiss the panel without leaving the current app.
   the reasoning effort levels that model supports. Press `⌥ ↑` or `⌥ ↓` to step
   through the levels without opening the menu.
 - **Markdown and LaTeX** — rendered locally in `WKWebView` with KaTeX. Inline and
-  display math, code blocks with language labels, quotes, and clickable sources.
+  display math, code blocks with language labels, quotes, clickable sources,
+  and pipe tables with column alignment and horizontal scrolling.
+- **Copy** — the overlapping squares just outside the lower-right corner of each
+  completed reply copy its original Markdown,
+  including table markup, code and formulas.
 - **Web search and page reading** — DeepSeek's server-side `deepseek_web_search`
   and `deepseek_read_url` tools supply current facts and cited sources.
 - **Prompt modes** — Style, Translate, Explain, and Search. Press `⌘1`–`⌘4` to

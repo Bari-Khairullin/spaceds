@@ -147,9 +147,60 @@ function saveScriptButton(parent, language, source) {
     button.onclick = () => window.webkit.messageHandlers.saveScript.postMessage({language, source});
 }
 
+function tableCells(line) {
+    const cells = [""];
+    for (const [token] of line.trim().matchAll(/\\[|\\]|`[^`]*`|[^]/g)) {
+        if (token === "|") cells.push("");
+        else cells[cells.length - 1] += token === "\\|" ? "|" : token;
+    }
+    if (cells.length === 1) return [];
+    if (!cells[0]) cells.shift();
+    if (!cells.at(-1)) cells.pop();
+    return cells.map(value => value.trim());
+}
+
+function tableAt(parent, lines, start) {
+    if (!lines[start].includes("|") || !lines[start + 1]?.includes("-")) return;
+    const headers = tableCells(lines[start]);
+    const rules = tableCells(lines[start + 1]);
+    if (!headers.length || headers.length !== rules.length ||
+        !rules.every(rule => /^:?-{3,}:?$/.test(rule))) return;
+    const frame = element("div", parent);
+    frame.className = "table-frame";
+    const table = element("table", frame);
+    const alignments = rules.map(rule => rule.endsWith(":")
+        ? (rule.startsWith(":") ? "center" : "right") : "left");
+    function row(section, tag, cells) {
+        const tr = element("tr", section);
+        headers.forEach((_, index) => {
+            const cell = element(tag, tr);
+            cell.style.textAlign = alignments[index];
+            inline(cell, cells[index] ?? "");
+        });
+    }
+    row(element("thead", table), "th", headers);
+    const body = element("tbody", table);
+    let end = start + 2;
+    while (end < lines.length) {
+        const cells = tableCells(lines[end]);
+        if (!cells.length || cells.length > headers.length) break;
+        row(body, "td", cells);
+        end++;
+    }
+    return end;
+}
+
 function prose(parent, text) {
     let block;
-    for (const line of text.split("\n")) {
+    const lines = text.split("\n");
+    for (let i = 0; i < lines.length; i++) {
+        const end = tableAt(parent, lines, i);
+        if (end !== undefined) {
+            i = end - 1;
+            block = undefined;
+            continue;
+        }
+        const line = lines[i];
         const heading = /^(#{1,6})\s+(.+)$/.exec(line);
         const item = /^\s*(?:([-+*])|(\d+)\.)\s+(.+)$/.exec(line);
         if (!line.trim()) {
@@ -414,6 +465,35 @@ function render(snapshot) {
             status.setAttribute("role", "status");
         }
         if (!turn.search) drawSources(false);
+        if (turn.answer) {
+            const copy = element("button", answer);
+            copy.className = "copy-answer";
+            copy.innerHTML = `<svg width="16" height="16" viewBox="0 0 20 20" fill="none"
+                stroke="currentColor" stroke-width="1.6" stroke-linecap="round"
+                stroke-linejoin="round" aria-hidden="true">
+                <path d="M5 13H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h7a2 2 0 0 1 2 2v1 M9 7h7a2 2 0 0 1 2 2v7a2 2 0 0 1-2 2H9a2 2 0 0 1-2-2V9a2 2 0 0 1 2-2Z"/>
+            </svg>`;
+            const icon = copy.querySelector("path");
+            const squares = icon.getAttribute("d");
+            function showIcon(path, label) {
+                icon.setAttribute("d", path);
+                copy.title = label;
+                copy.setAttribute("aria-label", label);
+            }
+            const reset = () => showIcon(squares, "Copy answer as Markdown");
+            reset();
+            let timer;
+            copy.onclick = async () => {
+                clearTimeout(timer);
+                try {
+                    await window.webkit.messageHandlers.copyAnswer.postMessage(turn.answer);
+                    showIcon("M3 10l5 5 9-10", "Copied");
+                } catch {
+                    showIcon("M5 5l10 10M15 5L5 15", "Copy failed");
+                }
+                timer = setTimeout(reset, 1500);
+            };
+        }
         if (retainedArticle) article.lastElementChild.replaceWith(answer);
         else article.append(answer);
     }

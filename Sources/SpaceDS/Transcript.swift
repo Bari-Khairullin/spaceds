@@ -17,6 +17,7 @@ struct Transcript: NSViewRepresentable {
         configuration.userContentController.add(context.coordinator, name: "saveScript")
         configuration.userContentController.add(context.coordinator, name: "openFile")
         configuration.userContentController.add(context.coordinator, name: "messageTransfer")
+        configuration.userContentController.addScriptMessageHandler(context.coordinator, contentWorld: .page, name: "copyAnswer")
         let view = WKWebView(frame: .zero, configuration: configuration)
         context.coordinator.view = view
         context.coordinator.transfer = transfer
@@ -96,9 +97,22 @@ struct Transcript: NSViewRepresentable {
         let pasted: Bool
     }
 
-    final class Coordinator: NSObject, WKNavigationDelegate, WKScriptMessageHandler {
+    final class Coordinator: NSObject, WKNavigationDelegate, WKScriptMessageHandler, WKScriptMessageHandlerWithReply {
         weak var view: WKWebView?
         weak var transfer: MessageTransfer?
+
+        func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage,
+                                   replyHandler: @escaping (Any?, String?) -> Void) {
+            guard message.name == "copyAnswer", message.frameInfo.isMainFrame,
+                  message.frameInfo.request.url?.isFileURL == true,
+                  let text = message.body as? String, !text.isEmpty else {
+                replyHandler(nil, "Invalid answer")
+                return
+            }
+            let board = NSPasteboard.general
+            board.clearContents()
+            replyHandler(nil, board.setString(text, forType: .string) ? nil : "Clipboard unavailable")
+        }
 
         func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage) {
             guard message.frameInfo.isMainFrame, message.frameInfo.request.url?.isFileURL == true,
