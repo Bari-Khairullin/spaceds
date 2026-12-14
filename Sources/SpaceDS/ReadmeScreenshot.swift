@@ -52,7 +52,7 @@ enum ReadmeScreenshot {
         panel.orderFrontRegardless()
 
         try await waitForTranscript(in: panel, dark: dark)
-        let windows = try await SCShareableContent.excludingDesktopWindows(true, onScreenWindowsOnly: true).windows
+        let windows = try await SCShareableContent.currentProcess.windows
         guard let window = windows.first(where: { $0.windowID == CGWindowID(panel.windowNumber) }) else {
             throw AppError.message("SpaceDS preview window is unavailable for capture.")
         }
