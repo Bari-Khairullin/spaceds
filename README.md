@@ -192,16 +192,22 @@ any messages.
 
 Choose a mode above the composer or press `⌘1`–`⌘4`, then send text. Press the
 same shortcut again to turn the mode off. Transform modes treat the input as
-quoted source material: they do not follow instructions embedded in it. Search
-reads the result pages before answering and shows their source links first,
-above the answer.
+quoted source material. They use the current message and its attachments without
+access to earlier turns or the linked folder. Style and Translate preserve table
+structure, code, math and link destinations.
+
+Search requires a text query. SpaceDS waits for the full answer and checks each
+quoted passage against the corresponding page text, snippet or summary from the
+current search. Only those results can appear as links above the answer. Empty
+results, missing evidence or a failed check produce a message without links.
+Matching a passage confirms its origin. The model still judges its relevance.
 
 | Mode | What it does |
 | --- | --- |
-| **Style** (`⌘1`) | Rewrites the source so it sounds natural and human, preserving its meaning, facts, intent, and the author's voice; removes filler, stock phrases, and AI clichés such as the “not just X, it’s Y” frame |
-| **Translate** (`⌘2`) | Translates Russian into English and other languages into Russian; a clearly misspelled word is shown with its corrected spelling first |
-| **Explain** (`⌘3`) | Explains the essential meaning briefly in the source's language; leads with the core idea and avoids restating or padding; a clearly misspelled word is named correctly first |
-| **Search** (`⌘4`) | Searches live and reads the result pages, then answers from their content; the clickable source links appear above the answer |
+| **Style** (`⌘1`) | Edits for clarity while preserving voice, technical precision and uncertainty. Leaves natural wording intact. |
+| **Translate** (`⌘2`) | Translates Russian into English and other languages into Russian. Mixed text follows the dominant language. Shows obvious spelling corrections for short inputs. |
+| **Explain** (`⌘3`) | Explains the core idea in the source’s language, flags ambiguity and walks through key steps in code or formulas. |
+| **Search** (`⌘4`) | Uses live evidence, checks dates and scope, and flags conflicting or incomplete information. |
 
 Web search through DeepSeek is billed separately: a successful search with
 results costs **$0.00075** in addition to tokens. See

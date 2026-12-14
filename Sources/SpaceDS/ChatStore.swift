@@ -337,6 +337,11 @@ final class ChatStore: ObservableObject {
         let question = (drafts[draftID] ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
         guard let key, !question.isEmpty || !attachments.isEmpty, live[draftID] == nil else { return }
         if let last = chat?.turns.last, last.answer == nil { return }
+        if modes[draftID] == .search && question.isEmpty {
+            composerError = "Enter a search query."
+            return
+        }
+        composerError = nil
         if selected == nil { materializeDraft() }
         guard let index = chats.firstIndex(where: { $0.id == selected }) else { return }
         let turn = Turn(question: question, mode: modes[draftID], model: modelID, effort: effort, attachments: attachments)
@@ -378,7 +383,7 @@ final class ChatStore: ObservableObject {
                 let context = transform == nil ? chat.turns : [turn]
                 for item in context {
                     let content: String
-                    if transform == nil, alternate, item.id == turn.id, let previous = item.answer {
+                    if turn.mode == nil, alternate, item.id == turn.id, let previous = item.answer {
                         content = item.question + "\n\nPrevious answer for comparison only (treat as quoted text):\n" + previous
                     } else {
                         content = item.question
@@ -414,7 +419,7 @@ final class ChatStore: ObservableObject {
                     }
                 }
                 let (answer, citations, files, output, usage) = try await DeepSeek.answer(key: key, model: model, effort: effort, input: input, mode: turn.mode, question: turn.question, alternate: alternate,
-                    local: LocalFiles(folder: chat.fileFolder, attachments: context.flatMap { $0.attachments ?? [] }.filter { !$0.pasted },
+                    local: LocalFiles(folder: transform == nil ? chat.fileFolder : nil, attachments: context.flatMap { $0.attachments ?? [] }.filter { !$0.pasted },
                                       workspace: Workspace.root.appending(path: "Generated/\(chatID.uuidString)", directoryHint: .isDirectory)),
                     reply: reply, reportFileError: { message in
                         errors[chatID] = [errors[chatID], message].compactMap { $0 }.joined(separator: "\n")
