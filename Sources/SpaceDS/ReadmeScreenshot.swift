@@ -25,9 +25,8 @@ enum ReadmeScreenshot {
 
         Task {
             do {
-                let light = try await captureTheme(panel: panel, content: content, dark: false)
-                let dark = try await captureTheme(panel: panel, content: content, dark: true)
-                let bitmap = NSBitmapImageRep(cgImage: try splitPreview(light, dark))
+                let image = try await capturePanel(panel: panel, content: content)
+                let bitmap = NSBitmapImageRep(cgImage: image)
                 guard let png = bitmap.representation(using: .png, properties: [:]) else {
                     throw AppError.message("Could not encode the SpaceDS preview as PNG.")
                 }
@@ -40,18 +39,16 @@ enum ReadmeScreenshot {
         }
     }
 
-    private static func captureTheme(panel: NSPanel, content: some View, dark: Bool) async throws -> CGImage {
-        panel.appearance = NSAppearance(named: dark ? .darkAqua : .aqua)
-        let colors = dark
-            ? [Color(red: 0.13, green: 0.21, blue: 0.37), Color(red: 0.06, green: 0.08, blue: 0.16)]
-            : [Color(red: 0.89, green: 0.94, blue: 0.99), Color(red: 0.78, green: 0.85, blue: 0.95)]
+    private static func capturePanel(panel: NSPanel, content: some View) async throws -> CGImage {
+        panel.appearance = NSAppearance(named: .aqua)
+        let colors = [Color(red: 0.89, green: 0.94, blue: 0.99), Color(red: 0.78, green: 0.85, blue: 0.95)]
         panel.contentView = NSHostingView(rootView: content
             .padding(32)
             .background(LinearGradient(colors: colors, startPoint: .topLeading, endPoint: .bottomTrailing)))
         panel.center()
         panel.orderFrontRegardless()
 
-        try await waitForTranscript(in: panel, dark: dark)
+        try await waitForTranscript(in: panel)
         let windows = try await SCShareableContent.currentProcess.windows
         guard let window = windows.first(where: { $0.windowID == CGWindowID(panel.windowNumber) }) else {
             throw AppError.message("SpaceDS preview window is unavailable for capture.")
@@ -65,37 +62,15 @@ enum ReadmeScreenshot {
         )
     }
 
-    private static func splitPreview(_ light: CGImage, _ dark: CGImage) throws -> CGImage {
-        guard let space = CGColorSpace(name: CGColorSpace.sRGB),
-              let canvas = CGContext(data: nil, width: light.width, height: light.height,
-                                     bitsPerComponent: 8, bytesPerRow: 0, space: space,
-                                     bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else {
-            throw AppError.message("Could not assemble the appearance preview.")
-        }
-        let bounds = CGRect(x: 0, y: 0, width: light.width, height: light.height)
-        let halves = bounds.divided(atDistance: bounds.midX, from: .minXEdge)
-        for (image, half) in [(light, halves.slice), (dark, halves.remainder)] {
-            canvas.saveGState()
-            canvas.clip(to: half)
-            canvas.draw(image, in: bounds)
-            canvas.restoreGState()
-        }
-        guard let image = canvas.makeImage() else {
-            throw AppError.message("Could not assemble the appearance preview.")
-        }
-        return image
-    }
-
-    private static func waitForTranscript(in panel: NSPanel, dark: Bool) async throws {
+    private static func waitForTranscript(in panel: NSPanel) async throws {
         let deadline = ContinuousClock.now + .seconds(10)
-        let theme = dark ? "dark" : "light"
         while ContinuousClock.now < deadline {
             if let view = webView(in: panel.contentView),
                let ready = try? await view.evaluateJavaScript(
                    """
                    document.querySelector('.answer')?.textContent.includes('dispersion') &&
                    document.fonts.status === 'loaded' &&
-                   matchMedia('(prefers-color-scheme: \(theme))').matches
+                   matchMedia('(prefers-color-scheme: light)').matches
                    """
                ) as? Bool, ready {
                 try await Task.sleep(for: .milliseconds(150))
